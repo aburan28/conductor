@@ -33,6 +33,15 @@ and workspace ID (`wrkspc_...`). The service account must belong to that
 workspace. The workspace ID is required when the rule spans multiple
 workspaces.
 
+When `conductor wif exec` is started without `--workspace-id` and it runs its
+own assertion rotator (the `local` provider), it spends one assertion on a
+probe exchange before starting the workload. If the rule refuses an exchange
+that names no workspace (HTTP 401 or 403), the command stops at once and names
+the flag to add, instead of letting the workload fail its first exchange with
+an opaque 401. The rotator then writes a fresh assertion, so the workload never
+replays the one the probe spent. A probe that cannot reach the endpoint is
+reported on stderr and does not block the run.
+
 On AWS, enable outbound federation once with
 `aws iam enable-outbound-web-identity-federation`, grant the workload role
 `sts:GetWebIdentityToken`, and read its issuer URL with
