@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/aburan28/conductor/internal/wif"
 )
@@ -141,6 +142,14 @@ func cmdWIFExec(ctx context.Context, args []string) error {
 		}
 		defer tokens.Stop()
 		identityPath = tokens.Path
+		if *workspace == "" {
+			// Only here, where the rotator is ours and can hand out a fresh
+			// assertion after the probe spends one, can the rule be checked
+			// before the workload starts.
+			if err := checkWorkspaceScope(ctx, tokens, *rule, *org, *service, *issuer, *subject); err != nil {
+				return err
+			}
+		}
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -153,6 +162,40 @@ func cmdWIFExec(ctx context.Context, args []string) error {
 	})
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("Anthropic workload failed: %w", err)
+	}
+	return nil
+}
+
+// checkWorkspaceScope fails fast when the federation rule refuses an exchange
+// that names no workspace. Without it the workload starts, spends its first
+// exchange on an opaque 401, and reports the failure in its own way; Delphi,
+// for one, parks the batch flight for reconciliation that cannot succeed. The
+// probe spends the current single-use assertion, so the rotator is told to
+// write a fresh one before the workload reads the file. A probe that cannot
+// reach the endpoint never blocks the run: the workload will say so itself.
+func checkWorkspaceScope(ctx context.Context, tokens *wif.TokenFile, rule, org, service, issuer, subject string) error {
+	assertion, err := os.ReadFile(tokens.Path)
+	if err != nil {
+		return nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	status, body, probeErr := wif.ProbeExchange(probeCtx, wif.ExchangeRequest{
+		Assertion:        strings.TrimSpace(string(assertion)),
+		FederationRuleID: rule,
+		OrganizationID:   org,
+		ServiceAccountID: service,
+	})
+	if err := tokens.Refresh(ctx); err != nil {
+		return fmt.Errorf("refreshing the identity token after the workspace probe: %w", err)
+	}
+	if probeErr != nil {
+		fmt.Fprintf(os.Stderr, "conductor wif: could not check whether rule %s needs a workspace: %v\n", rule, probeErr)
+		return nil
+	}
+	if wif.WorkspaceRejected(status) {
+		return fmt.Errorf("%w (HTTP %d). Pass --workspace-id, or check that rule %s allows issuer %q and subject %q. Endpoint said: %s",
+			wif.ErrWorkspaceRequired, status, rule, issuer, subject, wif.Truncate(body, 200))
 	}
 	return nil
 }

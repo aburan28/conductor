@@ -178,6 +178,8 @@ type TokenFile struct {
 	stop context.CancelFunc
 	done chan struct{}
 	once sync.Once
+	// refresh writes a new assertion immediately; see Refresh.
+	refresh func(context.Context) error
 }
 
 func StartTokenFile(ctx context.Context, provider Provider) (*TokenFile, error) {
@@ -210,7 +212,7 @@ func StartTokenFile(ctx context.Context, provider Provider) (*TokenFile, error) 
 		return nil, err
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	t := &TokenFile{Path: path, stop: cancel, done: make(chan struct{})}
+	t := &TokenFile{Path: path, stop: cancel, done: make(chan struct{}), refresh: write}
 	go func() {
 		defer close(t.done)
 		ticker := time.NewTicker(time.Minute)
@@ -229,6 +231,17 @@ func StartTokenFile(ctx context.Context, provider Provider) (*TokenFile, error) 
 		}
 	}()
 	return t, nil
+}
+
+// Refresh writes a new assertion now. Call it after anything spends the
+// current one: Anthropic identity tokens are single-use, and the next tick
+// is a minute away, so a workload that reads the file right after a probe
+// would otherwise replay a spent assertion.
+func (t *TokenFile) Refresh(ctx context.Context) error {
+	if t.refresh == nil {
+		return errors.New("token file has no refresh")
+	}
+	return t.refresh(ctx)
 }
 
 func (t *TokenFile) Stop() error {
