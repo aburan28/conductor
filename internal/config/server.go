@@ -89,6 +89,7 @@ type RetentionSection struct {
 	AuditDays             *int            `yaml:"audit_days"`
 	OutboxUndeliveredDays *int            `yaml:"outbox_undelivered_days"`
 	UsageDays             *int            `yaml:"usage_days"`
+	ConflictsDays         *int            `yaml:"conflicts_days"`
 	IdempotencyTTL        *admin.Duration `yaml:"idempotency_ttl"`
 }
 
@@ -283,7 +284,8 @@ func ParseServerFile(body []byte, getenv func(string) string, dir string) (*Serv
 	}
 	r := sf.Retention
 	for key, v := range map[string]*int{"retention.events_days": r.EventsDays, "retention.audit_days": r.AuditDays,
-		"retention.outbox_undelivered_days": r.OutboxUndeliveredDays, "retention.usage_days": r.UsageDays} {
+		"retention.outbox_undelivered_days": r.OutboxUndeliveredDays, "retention.usage_days": r.UsageDays,
+		"retention.conflicts_days": r.ConflictsDays} {
 		if v != nil && *v < 0 {
 			add("%s must not be negative", key)
 		}
@@ -458,6 +460,7 @@ func (sf *ServerFile) FlagValues() map[string]string {
 	num("audit-retention-days", sf.Retention.AuditDays)
 	num("outbox-undelivered-days", sf.Retention.OutboxUndeliveredDays)
 	num("usage-retention-days", sf.Retention.UsageDays)
+	num("conflict-retention-days", sf.Retention.ConflictsDays)
 	dur("idempotency-ttl", sf.Retention.IdempotencyTTL)
 	str("metrics-token", sf.resolved["metrics-token"])
 	dur("notify-poll", sf.Notifications.Poll)

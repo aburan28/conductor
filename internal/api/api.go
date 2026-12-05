@@ -375,14 +375,15 @@ func (s *Server) resolveProject(ctx context.Context, principal domain.Principal,
 	}
 	if p, err := s.store.GetProject(ctx, ref); err == nil {
 		return p, nil
-	} else if !errors.Is(err, domain.ErrNotFound) && !isBadUUID(err) {
+	} else if !errors.Is(err, domain.ErrNotFound) {
 		return domain.Project{}, err
 	}
 	return s.store.GetProjectBySlug(ctx, principal.OrganizationID, ref)
 }
 
 // isBadUUID reports whether an error came from casting a non-UUID string, which happens when
-// a slug is passed where an id was expected. That is a lookup miss, not a server fault.
+// something other than an id is passed where one was expected. That is a lookup miss, not a
+// server fault.
 func isBadUUID(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "invalid input syntax for type uuid")
 }
@@ -392,7 +393,7 @@ func (s *Server) taskFor(r *http.Request, principal domain.Principal, need domai
 	ref := r.PathValue("task")
 	task, err := s.store.GetTask(r.Context(), ref)
 	if err != nil {
-		if !errors.Is(err, domain.ErrNotFound) && !isBadUUID(err) {
+		if !errors.Is(err, domain.ErrNotFound) {
 			return domain.Task{}, coord.Caller{}, err
 		}
 		// Fall back to a ref lookup, which needs a project hint.

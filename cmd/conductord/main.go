@@ -223,6 +223,8 @@ func parseServeConfigMode(args []string, output io.Writer, checkOnly bool) (*ser
 		"days to keep outbox rows no consumer delivered (0 keeps them forever)")
 	usageDays := fs.Int("usage-retention-days", int(retention.Usage/day),
 		"days to keep usage buckets (0 keeps them forever; at least 31, since budgets look back 30 days)")
+	conflictDays := fs.Int("conflict-retention-days", int(retention.Conflicts/day),
+		"days to keep conflict edges the scanner resolved on its own (0 keeps them forever; a person's resolution is always kept)")
 	fs.DurationVar(&retention.Idempotency, "idempotency-ttl", retention.Idempotency,
 		"how long an Idempotency-Key's stored response is kept")
 	fs.StringVar(&c.ops.MetricsToken, "metrics-token", envOr("CONDUCTOR_METRICS_TOKEN", ""),
@@ -280,6 +282,15 @@ Flags:
 		// flag has already printed the error and the usage text.
 		return nil, usageError{err}
 	}
+	// The flag package stops at the first word that is not a flag and never looks past it,
+	// so one stray argument silently dropped every flag after it. A service manager's
+	// command line with a value where a flag name should be must not start at all.
+	if extra := fs.Args(); len(extra) > 0 {
+		err := fmt.Errorf("unexpected argument %q: conductord takes flags only", extra[0])
+		fmt.Fprintln(fs.Output(), "conductord:", err)
+		fs.Usage()
+		return nil, usageError{err}
+	}
 	file, fromFile, err := applyConfigFile(fs, *configPath)
 	if err != nil {
 		return nil, err
@@ -309,7 +320,8 @@ Flags:
 	}
 
 	for name, days := range map[string]int{"--retention-days": *eventsDays, "--audit-retention-days": *auditDays,
-		"--outbox-undelivered-days": *outboxDays, "--usage-retention-days": *usageDays} {
+		"--outbox-undelivered-days": *outboxDays, "--usage-retention-days": *usageDays,
+		"--conflict-retention-days": *conflictDays} {
 		if days < 0 {
 			return nil, fmt.Errorf("%s must not be negative", name)
 		}
@@ -325,6 +337,7 @@ Flags:
 	retention.Audit = time.Duration(*auditDays) * day
 	retention.OutboxUndelivered = time.Duration(*outboxDays) * day
 	retention.Usage = time.Duration(*usageDays) * day
+	retention.Conflicts = time.Duration(*conflictDays) * day
 	c.retention = retention
 
 	c.tlsEnabled = c.tlsCert != "" && c.tlsKey != ""

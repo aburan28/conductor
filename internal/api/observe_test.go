@@ -96,6 +96,70 @@ func TestRequestIDAndAccessLog(t *testing.T) {
 	}
 }
 
+// The peer link keeper probes every mesh member every ten seconds. A probe that succeeds is
+// logged like a health check, at Debug, rather than once a probe at Info; one that fails
+// still is, because that is the only place a mesh problem shows.
+func TestPeerProbeIsQuietUnlessItFails(t *testing.T) {
+	h := newHarness(t)
+	logs := &syncBuffer{}
+	// Debug: every access line is written, with the level the middleware chose for it.
+	srv := New(h.store, coord.New(h.store), Options{
+		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	failing := false
+	srv.mux.HandleFunc("GET /v1/peer/info", func(w http.ResponseWriter, r *http.Request) {
+		if failing {
+			http.Error(w, "mesh unavailable", http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	ts := serve(t, srv)
+
+	probes := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			resp, err := ts.Client().Get(ts.URL + "/v1/peer/info")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+		}
+	}
+	// The access line is written as the handler returns, which can land just after the
+	// response reaches the client; wait for the lines rather than assume.
+	awaitProbes := func(n int) []string {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+			var lines []string
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(line, "msg=request") && strings.Contains(line, `route="GET /v1/peer/info"`) {
+					lines = append(lines, line)
+				}
+			}
+			if len(lines) >= n {
+				return lines
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("only %d peer probe lines were logged:\n%s", n, logs.String())
+		return nil
+	}
+
+	probes(3)
+	for _, line := range awaitProbes(3) {
+		if !strings.Contains(line, "level=DEBUG") || !strings.Contains(line, "status=200") {
+			t.Errorf("a successful peer probe is not a Debug line:\n%s", line)
+		}
+	}
+
+	failing = true
+	probes(1)
+	if line := awaitProbes(4)[3]; !strings.Contains(line, "level=INFO") || !strings.Contains(line, "status=502") {
+		t.Errorf("a failed peer probe is not logged at Info:\n%s", line)
+	}
+}
+
 func TestPanicIsLoggedWithStack(t *testing.T) {
 	h := newHarness(t)
 	srv, logs := h.opsServer(t, Options{})

@@ -93,6 +93,12 @@ func scanProject(scan func(...any) error) (domain.Project, error) {
 }
 
 func (s *Store) GetProject(ctx context.Context, id domain.ID) (domain.Project, error) {
+	// Callers try an id first and fall back to the slug, and a slug is the common case.
+	// A value that cannot be a UUID is not a project id: say so without a query, rather
+	// than with a cast failure in the database and its log on every request.
+	if !looksLikeUUID(id) {
+		return domain.Project{}, domain.ErrNotFound
+	}
 	p, err := scanProject(s.pool.QueryRow(ctx,
 		`SELECT `+projectColumns+` FROM projects p WHERE p.id = $1::uuid`, id).Scan)
 	return p, noRows(err)
