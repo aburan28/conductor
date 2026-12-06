@@ -120,6 +120,25 @@ func TestConfigFileErrorsStopTheServer(t *testing.T) {
 	if _, err := parseServeConfig([]string{"--dsn", "x", "--config", "/nonexistent/conductor.yaml"}, io.Discard); err == nil {
 		t.Error("a missing config file was accepted")
 	}
+	path = writeConfig(t, "version: 1\nretention:\n  conflicts_days: -1\n")
+	if _, err := parseServeConfig([]string{"--dsn", "x", "--config", path}, io.Discard); err == nil {
+		t.Error("conflicts_days -1 was accepted")
+	}
+}
+
+// The conflict-edge window has a config-file twin, like every other retention window, and
+// the flag still beats it.
+func TestConfigFileConflictRetention(t *testing.T) {
+	clearEnv(t)
+	path := writeConfig(t, "version: 1\nretention:\n  conflicts_days: 10\n")
+	c, err := parseServeConfig([]string{"--dsn", "x", "--config", path}, io.Discard)
+	if err != nil || c.retention.Conflicts != 10*24*time.Hour {
+		t.Errorf("conflicts_days 10 = %s, err %v", c.retention.Conflicts, err)
+	}
+	c, err = parseServeConfig([]string{"--dsn", "x", "--config", path, "--conflict-retention-days", "0"}, io.Discard)
+	if err != nil || c.retention.Conflicts != 0 {
+		t.Errorf("--conflict-retention-days 0 over the file = %s, err %v", c.retention.Conflicts, err)
+	}
 }
 
 func TestConfigFileProviders(t *testing.T) {

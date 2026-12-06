@@ -277,8 +277,17 @@ func findComposeFile() (dir, name string) {
 	return "", ""
 }
 
+// machineProbeTimeout bounds each command doctor runs to describe this machine, and
+// `docker info` in particular. Doctor prints nothing until every check has returned, so
+// one command that never answers held the whole report, and `conductor up`, forever: a
+// Docker daemon that hangs, or whose socket outlived it, does not answer at all.
+var machineProbeTimeout = 5 * time.Second
+
 func dockerAvailable() bool {
-	return exec.Command("docker", "info", "-f", "{{.ServerVersion}}").Run() == nil
+	ctx, cancel := context.WithTimeout(context.Background(), machineProbeTimeout)
+	defer cancel()
+	// CommandContext kills the client when the deadline passes; nothing else would end it.
+	return exec.CommandContext(ctx, "docker", "info", "-f", "{{.ServerVersion}}").Run() == nil
 }
 
 // Volume names. Compose prefixes the declared volume with the project name, which is the

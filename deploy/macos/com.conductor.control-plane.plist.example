@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.conductor.control-plane</string>
+  <!-- run-conductord.sh loads conductord.env (mode 0600: provider keys, PATH, DATABASE_URL),
+       because launchd starts a job with a bare environment and conductord reads those from
+       its own. Everything after it is conductord's own argument list; a stray word there is
+       refused, not ignored. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__HOME__/.conductor/bin/run-conductord.sh</string>
+    <string>--addr</string>
+    <string>127.0.0.1:8443</string>
+    <string>--public-url</string>
+    <string>__PUBLIC_URL__</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <!-- Restart on every exit. conductord exits at once when Postgres is not reachable, so this
+       is also what brings it back after the database does. -->
+  <key>KeepAlive</key><true/>
+  <!-- 20s between restarts keeps a database outage from becoming a tight loop. -->
+  <key>ThrottleInterval</key><integer>20</integer>
+  <!-- conductord's own --shutdown-timeout is 25s; give the drain room before SIGKILL. -->
+  <key>ExitTimeOut</key><integer>30</integer>
+  <!-- Standard, never Background: a Background job runs at background priority and, under load,
+       could not accept a loopback connection for minutes. See SUPERVISION.md. -->
+  <key>ProcessType</key><string>Standard</string>
+  <key>StandardOutPath</key><string>__CONDUCTOR_RUNTIME__/conductord.log</string>
+  <key>StandardErrorPath</key><string>__CONDUCTOR_RUNTIME__/conductord.log</string>
+</dict>
+</plist>

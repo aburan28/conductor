@@ -100,6 +100,9 @@ func DefaultRetention() db.RetentionPolicy {
 		// under-count spend.
 		Usage:     180 * day,
 		CheckRuns: 30 * day,
+		// A conflict that closed a month ago is not worth keeping: the scanner recomputes
+		// the graph from the open tasks either way.
+		Conflicts: 30 * day,
 	}
 }
 

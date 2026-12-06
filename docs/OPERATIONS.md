@@ -139,7 +139,10 @@ mode. Run it bound to `127.0.0.1` on a fixed port and point the DSN at
 `127.0.0.1` (not `localhost`) so nothing else on the machine can claim the
 `::1` side of the name. On macOS, a launchd agent running the postgres binary
 directly needs `LC_ALL=C` in its environment, or the postmaster aborts with
-"postmaster became multithreaded during startup". When migrating, take a
+"postmaster became multithreaded during startup". For plists that run a native
+control plane this way, see [deploy/macos](../deploy/macos/SUPERVISION.md);
+keep both jobs `Standard`, since a `Background` job is throttled to background
+priority and under load stops answering. When migrating, take a
 `pg_dump -Fc` first and verify row counts of a few core tables against the
 source before cutting over.
 
@@ -168,10 +171,41 @@ table per pass, so a large backlog drains over several passes):
 | Usage buckets | 180 days (0, or at least 31: budgets look back 30) | `--usage-retention-days` |
 | GitHub check-run records | 30 days | |
 | Expired GitHub setup links | 1 hour after expiry | |
+| Conflict edges the scanner resolved | 30 days | `--conflict-retention-days` |
 
 0 keeps that kind forever. Two kinds of event are never pruned: the newest event of each
 aggregate (sequence numbers continue from it, and consumers detect a gap by them), and an
 event whose outbox row is still waiting for delivery inside the undelivered window.
+
+A conflict edge is never pruned when a person resolved or acknowledged it (`resolved_by` is
+set): that is the record of a decision. Nor is one a person marked `ignored`, which the
+scanner reads to keep a dismissed conflict from coming back.
+
+### Reclaiming a conflict_edges that grew before retention
+
+Older builds resolved every open edge on each scan and inserted it again, so `conflict_edges`
+grew by (scans × open edges), millions of rows a day at the default `-detect-every 15s`, and
+nothing ever deleted one. Retention bounds the table from now on, but at 20,000 rows per pass
+it drains such a backlog over days, and a plain `DELETE` never returns the space to the
+filesystem. On a database that carries that history, take a backup, then rebuild the table
+from the rows worth keeping:
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+LOCK TABLE conflict_edges IN ACCESS EXCLUSIVE MODE;
+CREATE TEMP TABLE conflict_edges_keep ON COMMIT DROP AS
+  SELECT * FROM conflict_edges
+   WHERE state <> 'resolved' OR resolved_by IS NOT NULL;
+TRUNCATE conflict_edges;
+INSERT INTO conflict_edges SELECT * FROM conflict_edges_keep;
+COMMIT;
+ANALYZE conflict_edges;
+```
+
+It is one transaction, so it either applies or changes nothing. The lock is held while the
+kept rows are read (they are reached through `conflict_edges_open`, so seconds, not minutes),
+the space comes back at `COMMIT`, and it needs no free space beyond the kept rows.
 
 The outbox is written in the same transaction as every event. The notification relay
 (`--notify-poll`, every 3s by default) claims the undelivered rows of projects that have a
@@ -278,7 +312,7 @@ inline, or a reference to an empty variable or unreadable file is an error namin
 | `server.secret_key_file` | `--secret-key-file` | |
 | `database.url_env` / `database.url_file` | `--dsn` | by reference only; `database.url` inline is refused |
 | `database.statement_timeout`, `database.lock_timeout` | `--db-statement-timeout`, `--db-lock-timeout` | durations |
-| `retention.events_days`, `.audit_days`, `.outbox_undelivered_days`, `.usage_days` | `--retention-days`, `--audit-retention-days`, `--outbox-undelivered-days`, `--usage-retention-days` | |
+| `retention.events_days`, `.audit_days`, `.outbox_undelivered_days`, `.usage_days`, `.conflicts_days` | `--retention-days`, `--audit-retention-days`, `--outbox-undelivered-days`, `--usage-retention-days`, `--conflict-retention-days` | |
 | `retention.idempotency_ttl` | `--idempotency-ttl` | |
 | `metrics.token_env` / `metrics.token_file` | `--metrics-token` | by reference only |
 | `notifications.poll`, `.allow_private_networks`, `.allow_http`, `.proxy` | `--notify-poll`, `--notify-allow-private-networks`, `--notify-allow-http`, `--notify-proxy` | a proxy URL with credentials is refused in the file |

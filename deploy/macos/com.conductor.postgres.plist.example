@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.conductor.postgres</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PG_BIN__/postgres</string>
+    <string>-D</string>
+    <string>__PG_DATA_DIR__</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- Without this the postmaster aborts: "postmaster became multithreaded during startup". -->
+    <key>LC_ALL</key><string>C</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <!-- Restart on every exit, clean or not: the database is the control plane's state. -->
+  <key>KeepAlive</key><true/>
+  <!-- A crash loop restarts at most this often, so a bad data directory cannot spin. -->
+  <key>ThrottleInterval</key><integer>20</integer>
+  <!-- launchd stops a job with SIGTERM, which Postgres treats as "smart": it waits for clients.
+       The control plane takes up to 30s to drain, so allow for that before SIGKILL. -->
+  <key>ExitTimeOut</key><integer>120</integer>
+  <!-- Standard, never Background: a Background job runs at background priority and, under load,
+       can be starved for minutes. See SUPERVISION.md. -->
+  <key>ProcessType</key><string>Standard</string>
+  <key>StandardOutPath</key><string>__CONDUCTOR_RUNTIME__/postgres.log</string>
+  <key>StandardErrorPath</key><string>__CONDUCTOR_RUNTIME__/postgres.log</string>
+</dict>
+</plist>
