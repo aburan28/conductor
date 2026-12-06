@@ -42,6 +42,22 @@ how many failed starts are logged.
 Agents in `gui/` start at login, not at boot: after a restart the control plane comes up when
 you sign in.
 
+## One port, one database
+
+`conductor up` starts a Docker container named `conductor-db` when nothing listens on the
+DSN's port. It publishes that port on `127.0.0.1` with `--restart unless-stopped` and hands
+the daemon the same DSN. On a machine with a native Postgres on that port, the container is a
+second database waiting for the port: whenever the native one restarts, Docker's forward can
+take it, the native postmaster then fails to bind ("could not create any TCP/IP sockets"),
+and the control plane comes up against the container's database, healthy and wrong. On the
+machine above, a container created during an outage held 194 tasks that the native database
+never saw.
+
+Keep one. If Postgres runs under launchd, `pg_dump` anything worth keeping out of such a
+container, then `docker update --restart=no conductor-db && docker stop conductor-db`, and
+bring the control plane up with `launchctl bootstrap` rather than `conductor up`, which also
+starts `conductord` detached and unsupervised.
+
 ## Keep both jobs `Standard`
 
 `ProcessType` is `Background` in many launchd examples, and it is wrong here. A Background
