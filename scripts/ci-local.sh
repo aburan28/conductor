@@ -27,6 +27,18 @@ cd "$(dirname "$0")/.."
 STATICCHECK_VERSION=v0.7.0
 GOVULNCHECK_VERSION=v1.7.0
 
+# Run under the toolchain the module pins: the `go` line of go.mod, which is what CI installs
+# (go-version-file). A newer go first on PATH still builds the module, but it emits export
+# data the pinned staticcheck cannot read ("export data version 5 is greater than maximum
+# supported version 2"), and govulncheck would scan a standard library CI never ships. Setting
+# GOTOOLCHAIN yourself overrides this.
+if [ -z "${GOTOOLCHAIN:-}" ]; then
+  PINNED_GO="$(go list -m -f '{{.GoVersion}}' 2>/dev/null || true)"
+  if [ -n "$PINNED_GO" ]; then
+    export GOTOOLCHAIN="go$PINNED_GO"
+  fi
+fi
+
 # A stalled package must fail promptly, both locally and on Actions. The workflow also
 # caps each job, since Go's deadline applies separately to each package.
 GO_TEST_TIMEOUT=${CI_GO_TEST_TIMEOUT:-5m}
