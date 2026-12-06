@@ -1,6 +1,6 @@
 # Build from the repository root:
 # docker buildx build --platform linux/amd64 -f deploy/aws/ha/Dockerfile -t conductor-ha --load .
-FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
