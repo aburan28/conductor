@@ -36,6 +36,15 @@ ln "$TMP" "$FILE"
 rm "$TMP"
 chmod 600 "$FILE"
 
+# Rotate only the local cache; S3 retains the verified copies. This runs before the
+# upload on purpose: while the bucket is unreachable, the upload below exits this
+# script under `set -e`, and a cache rotated only after a verified upload grows
+# without limit on the volume that holds the database.
+find "$DEST" -maxdepth 1 -type f -name 'conductor-*.dump' -print \
+  | sort -r | tail -n +$((KEEP + 1)) | while IFS= read -r OLD; do
+  rm -f "$OLD"
+done
+
 SIZE="$(stat -f %z "$FILE")"
 SHA256="$(shasum -a 256 "$FILE" | awk '{print $1}')"
 CHECKSUM_B64="$("$OPENSSL" dgst -sha256 -binary "$FILE" | "$OPENSSL" base64 -A)"
@@ -58,12 +67,6 @@ fi
 
 # Raw checkpoint export runs separately; it must not hold up the database
 # dump schedule when individual object uploads stall.
-
-# Rotate only the local cache; S3 retains the verified copies.
-find "$DEST" -maxdepth 1 -type f -name 'conductor-*.dump' -print \
-  | sort -r | tail -n +$((KEEP + 1)) | while IFS= read -r OLD; do
-  rm -f "$OLD"
-done
 
 COUNT="$(find "$DEST" -maxdepth 1 -type f -name 'conductor-*.dump' | wc -l | tr -d ' ')"
 echo "$(date -u +%FT%TZ) ok key=$KEY bytes=$SIZE sha256=$SHA256 local_retained=$COUNT"
