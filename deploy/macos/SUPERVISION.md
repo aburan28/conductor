@@ -69,13 +69,30 @@ session calls are latency-sensitive services: give them `Standard`.
 
 ## Stopping and restarting
 
-`KeepAlive` restarts a killed process, so stop a job with launchd:
+`KeepAlive` restarts a killed process, so stop a job with launchd. To restart only the
+control plane, for example after installing a new binary:
+
+```sh
+launchctl kickstart -k gui/$(id -u)/com.conductor.control-plane
+```
+
+It drained and was listening again about a second later on the machine above; `launchctl
+print gui/$(id -u)/com.conductor.control-plane` shows the new pid.
+
+To restart the database, stop the control plane first. launchd stops a job with SIGTERM, and
+Postgres reads that as a smart shutdown: it refuses new connections and waits for the
+sessions it has. An idle connection never ends on its own, so with the daemon's pool
+attached a `bootout` of the database alone waits out launchd's `ExitTimeOut` (120s) and is
+then killed. With the control plane stopped the shutdown is immediate and clean:
 
 ```sh
 launchctl bootout gui/$(id -u)/com.conductor.control-plane
+launchctl bootout gui/$(id -u)/com.conductor.postgres
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.conductor.postgres.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.conductor.control-plane.plist
 ```
 
-Two things to know when you take the database down and bring it back:
+Three things to know:
 
 - `launchctl bootstrap` in the same second as a `bootout` of the same label can fail with
   `Input/output error`. Wait until `launchctl print` no longer finds the job, then load it.
@@ -83,6 +100,10 @@ Two things to know when you take the database down and bring it back:
   directory. Its background workers can outlive the main process for a moment, and a
   postmaster that starts while they still hold the shared memory block fails with
   `pre-existing shared memory block ... is still in use`. Under load that moment is longer.
+- A killed postmaster needs none of this. `KeepAlive` starts a new one at once and crash
+  recovery replays the log. On the machine above, `kill -9` of the postmaster was followed
+  by a ready database 1.3s later, and the control plane rode through it without
+  restarting, answering 503 for under a second.
 
 ## Logs
 
