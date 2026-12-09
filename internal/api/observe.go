@@ -234,9 +234,12 @@ func newRequestID() string {
 }
 
 // quietRoutes are polled by probes and scrapers; logging each at Info would drown the rest.
+// The peer link keeper probes every mesh member every ten seconds, so a two-node mesh
+// writes a line a probe here.
 var quietRoutes = map[string]bool{
 	"GET /v1/health": true, "GET /v1/ready": true, "GET /metrics": true,
 	"GET /v1/live": true, "GET /v1/readyz": true,
+	"GET /v1/peer/info": true,
 }
 
 // observe is the outermost middleware: request ID, body deadline, panic recovery, access

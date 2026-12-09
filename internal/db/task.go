@@ -193,6 +193,11 @@ func assertNoCycle(ctx context.Context, tx pgx.Tx, taskID domain.ID) error {
 }
 
 func (s *Store) GetTask(ctx context.Context, id domain.ID) (domain.Task, error) {
+	// Refs (T-123) are how every client names a task; only an id is looked up here, and
+	// a ref is answered as not found without a query, for the same reason as GetProject.
+	if !looksLikeUUID(id) {
+		return domain.Task{}, domain.ErrNotFound
+	}
 	t, err := scanTask(s.pool.QueryRow(ctx,
 		`SELECT `+taskColumns+` FROM tasks t WHERE t.id = $1::uuid`, id).Scan)
 	if err != nil {

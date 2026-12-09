@@ -290,6 +290,12 @@ type RetentionPolicy struct {
 	Usage time.Duration
 	// CheckRuns applies to the GitHub check-run dedupe records.
 	CheckRuns time.Duration
+	// Conflicts is how long a conflict edge the scanner resolved on its own is kept. The
+	// scanner rewrites the graph every pass and nothing else ever deleted an edge, so
+	// conflict_edges only grew. A person's resolution is a record of a decision and is
+	// never pruned, nor is an `ignored` edge, which the scanner reads to keep a dismissed
+	// conflict from coming back.
+	Conflicts time.Duration
 
 	// BatchSize rows go per DELETE, and at most MaxBatches per kind per call, so one pass
 	// never holds long locks or runs into the statement timeout; the next pass continues.
@@ -363,6 +369,11 @@ func (s *Store) Prune(ctx context.Context, p RetentionPolicy) (PruneReport, erro
 			DELETE FROM github_check_runs WHERE (repository, head_sha) IN (
 			  SELECT repository, head_sha FROM github_check_runs
 			   WHERE updated_at < now() - make_interval(secs => $1) LIMIT $2)`},
+		{"conflict_edges", p.Conflicts, `
+			DELETE FROM conflict_edges WHERE id IN (
+			  SELECT id FROM conflict_edges
+			   WHERE state = 'resolved' AND resolved_by IS NULL AND resolved_at < now() - make_interval(secs => $1)
+			   LIMIT $2)`},
 	}
 	for _, step := range steps {
 		if step.keep <= 0 {

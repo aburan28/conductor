@@ -41,6 +41,7 @@ database:
 retention:
   events_days: 30
   audit_days: 365
+  conflicts_days: 10
 metrics:
   token_env: METRICS_TOKEN
 notifications:
@@ -83,7 +84,7 @@ policy:
 	for flag, want := range map[string]string{
 		"addr": "0.0.0.0:8443", "public-url": "https://conductor.acme.com", "security-mode": "enhanced",
 		"tls-cert": dir + "/tls/cert.pem", "dsn": "postgres://u:p@db/c", "db-statement-timeout": "20s",
-		"retention-days": "30", "audit-retention-days": "365", "metrics-token": "m", "notify-poll": "5s", "sso-token-ttl": "8h0m0s",
+		"retention-days": "30", "audit-retention-days": "365", "conflict-retention-days": "10", "metrics-token": "m", "notify-poll": "5s", "sso-token-ttl": "8h0m0s",
 	} {
 		if fv[flag] != want {
 			t.Errorf("flag %s = %q, want %q", flag, fv[flag], want)
@@ -122,6 +123,7 @@ func TestServerFileRefusals(t *testing.T) {
 		"missing secret":     {"version: 1\nsso:\n  providers:\n    - name: okta\n      issuer: https://acme.okta.com\n      client_id: c\n", "CONDUCTOR_SSO_OKTA_CLIENT_SECRET"},
 		"bad mode":           {"version: 1\nserver:\n  security_mode: open\n", "security_mode"},
 		"bad usage days":     {"version: 1\nretention:\n  usage_days: 7\n", "usage_days"},
+		"bad conflict days":  {"version: 1\nretention:\n  conflicts_days: -1\n", "conflicts_days must not be negative"},
 		"bad policy":         {"version: 1\npolicy:\n  default_role: org_admin\n", "default_role"},
 		"bad feature":        {"version: 1\nfeatures:\n  warp: true\n", "not a feature"},
 		"bad color":          {"version: 1\nbranding:\n  accent_color: \"#ffff00\"\n", "contrast"},

@@ -95,6 +95,19 @@ func TestServeConfigOperationsFlags(t *testing.T) {
 	if c.shutdownTimeout != 40*time.Second || c.tickTimeout != 7*time.Second || c.outageAfter != 2*time.Minute {
 		t.Errorf("timeouts = %+v", c)
 	}
+	// Conflict edges the scanner resolved are kept for a month unless told otherwise.
+	if c.retention.Conflicts != 30*day {
+		t.Errorf("default conflict retention = %s, want 30 days", c.retention.Conflicts)
+	}
+	for _, tc := range []struct {
+		days string
+		want time.Duration
+	}{{"7", 7 * day}, {"0", 0}} {
+		cfg, err := parseServeConfigQuiet([]string{"--dsn", "x", "--conflict-retention-days", tc.days})
+		if err != nil || cfg.retention.Conflicts != tc.want {
+			t.Errorf("--conflict-retention-days %s = %s, err %v", tc.days, cfg.retention.Conflicts, err)
+		}
+	}
 	if c.ops.MetricsToken != "scrape" || c.ops.MaxStreamsPerPrincipal != 3 {
 		t.Errorf("ops = %+v", c.ops)
 	}
@@ -147,15 +160,20 @@ func TestServeConfigNotifyFlags(t *testing.T) {
 func TestServeConfigRejects(t *testing.T) {
 	clearEnv(t)
 	for name, args := range map[string][]string{
-		"no database":          {},
-		"half a TLS pair":      {"--dsn", "x", "--tls-cert", "c.pem"},
-		"plaintext on a LAN":   {"--dsn", "x", "--addr", "0.0.0.0:8080"},
-		"bad security mode":    {"--dsn", "x", "--security-mode", "lax"},
-		"negative retention":   {"--dsn", "x", "--retention-days", "-1"},
-		"short usage window":   {"--dsn", "x", "--usage-retention-days", "10"},
-		"zero shutdown":        {"--dsn", "x", "--shutdown-timeout", "0s"},
-		"peering without a CA": {"--dsn", "x", "--peer", "a=https://a:1"},
-		"unknown flag":         {"--dsn", "x", "--no-such-flag"},
+		"no database":              {},
+		"half a TLS pair":          {"--dsn", "x", "--tls-cert", "c.pem"},
+		"plaintext on a LAN":       {"--dsn", "x", "--addr", "0.0.0.0:8080"},
+		"bad security mode":        {"--dsn", "x", "--security-mode", "lax"},
+		"negative retention":       {"--dsn", "x", "--retention-days", "-1"},
+		"short usage window":       {"--dsn", "x", "--usage-retention-days", "10"},
+		"negative conflict window": {"--dsn", "x", "--conflict-retention-days", "-1"},
+		"zero shutdown":            {"--dsn", "x", "--shutdown-timeout", "0s"},
+		"peering without a CA":     {"--dsn", "x", "--peer", "a=https://a:1"},
+		"unknown flag":             {"--dsn", "x", "--no-such-flag"},
+		// flag stops at the first non-flag word; the daemon used to start anyway and
+		// ignore it, along with anything after it.
+		"stray argument":          {"--dsn", "x", "15m"},
+		"flags after a stray one": {"--dsn", "x", "15m", "--addr", "127.0.0.1:9443"},
 	} {
 		if _, err := parseServeConfigQuiet(args); err == nil {
 			t.Errorf("%s: accepted %v", name, args)

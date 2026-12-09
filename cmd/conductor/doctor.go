@@ -53,8 +53,11 @@ type doctorReport struct {
 	Disabled        []harness.Capabilities `json:"disabled_harnesses,omitempty"`
 	Repository      string                 `json:"repository,omitempty"`
 	Integrations    []integrations.Status  `json:"integrations"`
-	loggedIn        bool
-	serverHealthy   bool
+	// Slow is set when /v1/health answered but /v1/whoami did not answer within
+	// machineProbeTimeout: the control plane is up and struggling, not down.
+	Slow          bool `json:"slow,omitempty"`
+	loggedIn      bool
+	serverHealthy bool
 }
 
 // doctorEnv is everything doctor reads from the machine, so tests can supply a machine.
@@ -73,7 +76,14 @@ func realDoctorEnv() doctorEnv {
 	return doctorEnv{
 		lookPath: exec.LookPath,
 		output: func(name string, args ...string) (string, error) {
-			out, err := exec.Command(name, args...).Output()
+			// Bounded like every other machine probe: a shim, or a binary on a stalled
+			// mount, must not hold the report. WaitDelay ends Output even if something the
+			// command started is still holding the pipe after the kill.
+			ctx, cancel := context.WithTimeout(context.Background(), machineProbeTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.WaitDelay = time.Second
+			out, err := cmd.Output()
 			return strings.TrimSpace(string(out)), err
 		},
 		daemon:     locateDaemon,
@@ -144,12 +154,19 @@ func collectDoctor(ctx context.Context, creds client.Credentials, repoRoot strin
 			} `json:"principal"`
 			Projects []JoinedProject `json:"projects"`
 		}
-		if err := api.Get(ctx, "/v1/whoami", &who); err == nil {
+		// The client retries a struggling control plane four times over minutes. A report
+		// is only useful if it arrives, so this gets the same deadline as every other probe.
+		wctx, cancel := context.WithTimeout(ctx, machineProbeTimeout)
+		err := api.Get(wctx, "/v1/whoami", &who)
+		cancel()
+		if err == nil {
 			out.Reachable = true
 			out.Principal = who.Principal.Handle
 			if creds.Project != "" && !hasProject(who.Projects, creds.Project) {
 				out.ProjectWarning = projectAccessHint(creds.Project, who.Principal.Handle, who.Projects)
 			}
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			out.Slow = true
 		}
 	}
 
@@ -311,6 +328,9 @@ func printDoctor(w io.Writer, out doctorReport) {
 		fmt.Fprintf(w, "  %-12s running; not logged in (%s)\n", "status", notLoggedInHint(out.Endpoint))
 	case !out.loggedIn:
 		fmt.Fprintf(w, "  %-12s not running and not logged in (%s)\n", "status", notLoggedInHint(out.Endpoint))
+	case out.Slow:
+		fmt.Fprintf(w, "  %-12s running, but slow: it answered /v1/health and not /v1/whoami within %s; "+
+			"check its load and database before trusting the rest of this report\n", "status", machineProbeTimeout)
 	default:
 		fmt.Fprintf(w, "  %-12s unreachable\n", "status")
 	}

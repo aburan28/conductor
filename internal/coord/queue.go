@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/aburan28/conductor/internal/db"
 	"github.com/aburan28/conductor/internal/domain"
@@ -150,14 +149,8 @@ func resolveTask(ctx context.Context, store *db.Store, projectID domain.ID, ref 
 			return domain.Task{}, domain.ErrNotFound
 		}
 		return task, nil
-	} else if !errors.Is(err, domain.ErrNotFound) && !badUUID(err) {
+	} else if !errors.Is(err, domain.ErrNotFound) {
 		return domain.Task{}, err
 	}
 	return store.GetTaskByRef(ctx, projectID, ref)
-}
-
-// badUUID reports whether an error came from casting a non-UUID string, which happens when a
-// ref is passed where an id was expected. That is a lookup miss, not a fault.
-func badUUID(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "invalid input syntax for type uuid")
 }
