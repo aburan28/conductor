@@ -24,3 +24,6 @@
 site/node_modules/
 site/dist/
 site/src/content/
+.agent/leads.db*
+__pycache__/
+*.pyc
