@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Connect this machine's Conductor CLI and one coding tool to a tailnet leader.
+# Install/join Tailscale, then connect Conductor and one coding tool to a leader.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib/tailscale-setup.sh"
 
 usage() {
   cat <<'EOF'
 Usage: scripts/setup-tailnet-client.sh --endpoint https://HOST --project SLUG
        [--tool codex|claude|cursor] [--sso]
 
-Tailscale must already be installed, running, and signed in. Without --sso,
-Conductor must already have a saved token for this leader. To get one, accept
-an invite or run conductor login separately. No token is accepted by this
-script or placed in command arguments.
+Installs Tailscale on Linux or macOS and opens sign-in when needed. Without
+--sso, Conductor must already have a saved token for this leader. To get one,
+accept an invite or run conductor login separately. No token is accepted by
+this script or placed in command arguments.
 EOF
 }
 
@@ -37,24 +38,13 @@ if [[ ! $endpoint =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ || -z $project ]]; then
 fi
 case $tool in codex|claude|cursor) ;; *) usage >&2; exit 2 ;; esac
 
-if command -v tailscale >/dev/null 2>&1; then
-  ts_cli=$(command -v tailscale)
-elif [[ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]]; then
-  ts_cli=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-else
-  echo 'Tailscale is not installed; install it, sign in, then rerun this script' >&2
-  exit 1
-fi
 for cmd in conductor curl; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "$cmd is required" >&2
     exit 1
   fi
 done
-if [[ -z $("$ts_cli" ip -4) ]]; then
-  echo 'Tailscale is not connected; sign in to the intended tailnet first' >&2
-  exit 1
-fi
+ensure_tailscale
 curl -fsS --connect-timeout 3 --max-time 8 -o /dev/null "$endpoint/v1/health"
 
 login=(conductor login --endpoint "$endpoint" --project "$project")

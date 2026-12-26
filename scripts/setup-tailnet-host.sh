@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Publish a running, loopback-bound conductord to the private tailnet.
+# Install/join Tailscale, then publish a loopback-bound conductord privately.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib/tailscale-setup.sh"
 
 usage() {
   cat <<'EOF'
 Usage: scripts/setup-tailnet-host.sh [--endpoint http[s]://127.0.0.1:PORT]
 
-Tailscale must already be installed, running, and signed in. The Conductor
-daemon must be listening on the specified loopback endpoint (default:
+Installs Tailscale on Linux (official installer) or macOS (signed standalone package),
+starts it, and opens the interactive sign-in flow when needed. The Conductor
+daemon must already be listening on the specified loopback endpoint (default:
 https://127.0.0.1:8443). This script publishes only to the private tailnet.
 EOF
 }
@@ -28,24 +30,13 @@ if [[ ! $endpoint =~ ^https?://(127\.0\.0\.1|localhost|\[::1\]):[0-9]+$ ]]; then
   exit 2
 fi
 
-if command -v tailscale >/dev/null 2>&1; then
-  ts_cli=$(command -v tailscale)
-elif [[ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]]; then
-  ts_cli=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-else
-  echo 'Tailscale is not installed; install it, sign in, then rerun this script' >&2
-  exit 1
-fi
 for cmd in conductor curl; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "$cmd is required" >&2
     exit 1
   fi
 done
-if [[ -z $("$ts_cli" ip -4) ]]; then
-  echo 'Tailscale is not connected; sign in to the intended tailnet first' >&2
-  exit 1
-fi
+ensure_tailscale
 if [[ $endpoint == https:* ]]; then
   curl -kfsS --connect-timeout 3 --max-time 8 -o /dev/null "$endpoint/v1/health"
 else
