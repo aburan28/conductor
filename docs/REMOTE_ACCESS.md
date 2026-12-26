@@ -21,6 +21,29 @@ the loopback API to the tailnet without opening an EC2 inbound rule.
 
 ## Recommended path: Tailscale (or Headscale)
 
+For a CLI setup after Tailscale is installed and signed in, use the wrappers in
+this repository. The host script checks the loopback daemon's health, then calls
+`conductor publish`, which configures and verifies private Tailscale Serve:
+
+```bash
+scripts/setup-tailnet-host.sh --endpoint https://127.0.0.1:8443
+```
+
+On each client machine, use a token already saved through an invite or choose
+browser SSO. The client script checks tailnet connectivity and the leader's
+HTTPS health endpoint, then logs in and configures the selected coding tool:
+
+```bash
+scripts/setup-tailnet-client.sh --endpoint https://leader.your-tailnet.ts.net \
+  --project my-project --tool codex --sso
+```
+
+Omit `--sso` when the CLI already has a saved token for that leader. The
+scripts do not install Tailscale or accept an auth key or bearer token. They
+do not enable Funnel. The macOS app's own Share action remains available for
+its consent-based flow; the AWS-specific provisioning script remains under
+`deploy/aws/`.
+
 1. Install and sign in to [Tailscale](https://tailscale.com/) (or a self-hosted
    [Headscale](https://headscale.net/) coordination server) on the host that runs
    `conductord` and on every teammate who should join.
