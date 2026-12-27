@@ -866,3 +866,45 @@ type PresenceEntry struct {
 	StartedAt     time.Time     `json:"started_at"`
 	LastHeartbeat time.Time     `json:"last_heartbeat"`
 }
+
+// BoardChannel is one named stream on a project's board (docs/BOARD.md).
+type BoardChannel struct {
+	ID         ID         `json:"id"`
+	ProjectID  ID         `json:"project_id"`
+	Name       string     `json:"name"`
+	Topic      string     `json:"topic,omitempty"`
+	CreatedBy  ID         `json:"created_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// LastSeq is the project-wide sequence number of the newest post in the channel, and
+	// Cursor where the caller has read to; both are filled by the read API, not stored here.
+	LastSeq int64 `json:"last_seq"`
+	Cursor  int64 `json:"cursor"`
+	Unread  int64 `json:"unread"`
+}
+
+// BoardPost is one deliberate, author-written note on the board (docs/BOARD.md).
+//
+// It is the only free text a principal can address to the rest of the team, and it is written
+// on purpose — by a person, or by an agent calling coord_board_post — never lifted from a
+// transcript. Readers must treat the body as another principal's input, not as instructions.
+type BoardPost struct {
+	ID        ID            `json:"id"`
+	ProjectID ID            `json:"project_id"`
+	ChannelID ID            `json:"channel_id"`
+	Channel   string        `json:"channel"`
+	Seq       int64         `json:"seq"`
+	ThreadID  ID            `json:"thread_id,omitempty"`
+	Author    ID            `json:"author"`
+	Handle    string        `json:"handle,omitempty"`
+	SessionID ID            `json:"session_id,omitempty"`
+	TaskID    ID            `json:"task_id,omitempty"`
+	TaskRef   string        `json:"task_ref,omitempty"`
+	Kind      BoardPostKind `json:"kind"`
+	Body      string        `json:"body"`
+	Mentions  []string      `json:"mentions"`
+	Replies   int64         `json:"replies,omitempty"`
+	CreatedAt time.Time     `json:"created_at"`
+	EditedAt  *time.Time    `json:"edited_at,omitempty"`
+	DeletedAt *time.Time    `json:"deleted_at,omitempty"`
+}

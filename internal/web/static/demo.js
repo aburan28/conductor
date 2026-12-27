@@ -207,6 +207,72 @@ D.handoffs = {
 };
 D.cards = {};
 
+const post = (seq, channel, handle, kind, body, ago, extra = {}) => ({
+  id: 'post-' + seq, project_id: 'p-demo', channel_id: 'ch-' + channel, channel, seq, author: 'u-' + handle, handle,
+  session_id: handle === 'alice' ? 's1' : handle === 'rachel' ? 's2' : '', kind, body, mentions: [], created_at: iso(now - ago), ...extra,
+});
+D.boardPosts = [
+  post(1, 'general', 'alice', 'status', 'Router escalation is in; running the policy tests now.', 50 * min, { task_ref: 'T-1' }),
+  post(2, 'general', 'rachel', 'question', '@you is it safe to change the SSE keepalive interval, or does a proxy depend on it?', 32 * min, { task_ref: 'T-7', mentions: ['you'] }),
+  post(3, 'general', 'alice', 'answer', 'The load balancer times out at 60s, so anything under that is fine.', 25 * min, { thread_id: 'post-2', task_ref: 'T-7' }),
+  post(4, 'blockers', 'rachel', 'blocker', 'T-3 cannot start until the members migration lands. Please leave internal/members alone.', 12 * min, { task_ref: 'T-3' }),
+];
+D.boardChannels = [
+  { id: 'ch-general', name: 'general', topic: 'Anything the project should know', cursor: 1 },
+  { id: 'ch-blockers', name: 'blockers', topic: 'What is stuck, and on what', cursor: 0 },
+];
+
+function demoChannels() {
+  return D.boardChannels.map(c => {
+    const posts = D.boardPosts.filter(p => p.channel === c.name);
+    return { project_id: 'p-demo', created_at: iso(now - day), ...c,
+      last_seq: posts.length ? posts[posts.length - 1].seq : 0, unread: posts.filter(p => p.seq > c.cursor && p.handle !== 'you').length };
+  });
+}
+
+function demoCreateChannel(body) {
+  const name = String((body && body.name) || '').trim().toLowerCase();
+  if (D.boardChannels.some(c => c.name === name)) { const e = new Error('that channel already exists'); e.status = 409; throw e; }
+  const c = { id: 'ch-' + name, name, topic: (body && body.topic) || '', cursor: 0 };
+  D.boardChannels.push(c);
+  pushEvent('board.channel_created', { channel: name, channel_id: c.id });
+  return { project_id: 'p-demo', created_at: iso(Date.now()), ...c, last_seq: 0, unread: 0 };
+}
+
+function demoBoardPosts(q) {
+  const kinds = (q.get('kind') || '').split(',').filter(Boolean);
+  const task = q.get('task');
+  const since = Number(q.get('since') || 0), before = Number(q.get('before') || 0);
+  let posts = D.boardPosts.filter(p => (!q.get('channel') || p.channel === q.get('channel')) && (!kinds.length || kinds.includes(p.kind))
+    && (!task || p.task_ref === task) && (q.get('mention') !== 'me' || p.mentions.includes('you'))
+    && p.seq > since && (!before || p.seq < before));
+  const limit = Number(q.get('limit') || 100);
+  posts = since ? posts.slice(0, limit) : posts.slice(-limit);
+  const latest = D.boardPosts.length ? D.boardPosts[D.boardPosts.length - 1].seq : 0;
+  return { posts, next_since: posts.reduce((m, p) => Math.max(m, p.seq), since), latest, cursor: 0 };
+}
+
+function demoPost(body) {
+  const root = body.thread_id ? D.boardPosts.find(p => p.id === body.thread_id) : null;
+  const channel = root ? root.channel : body.channel || 'general';
+  if (!D.boardChannels.some(c => c.name === channel)) demoCreateChannel({ name: channel });
+  const seq = D.boardPosts.reduce((m, p) => Math.max(m, p.seq), 0) + 1;
+  const made = post(seq, channel, 'you', body.kind || 'note', String(body.body || '').trim(), 0, {
+    created_at: iso(Date.now()), task_ref: body.task || '', thread_id: root ? root.id : '',
+    mentions: (String(body.body || '').match(/@[\w-]+/g) || []).map(x => x.slice(1)),
+  });
+  D.boardPosts.push(made);
+  pushEvent('board.posted', { channel, channel_id: made.channel_id, seq, post_id: made.id, kind: made.kind });
+  return made;
+}
+
+function demoAck(body) {
+  const c = D.boardChannels.find(x => x.name === body.channel);
+  if (!c) throw notFound();
+  c.cursor = Math.max(c.cursor, Number(body.seq) || 0);
+  return { cursor: c.cursor };
+}
+
 D.explain = ref => {
   const t = D.tasks.find(x => x.ref === ref);
   if (!t) return null;
@@ -278,6 +344,11 @@ export function installDemo(api) {
     if ((mm = m('v1/queue/:id')) && method === 'DELETE') { const t = D.queue.tickets.find(x => x.id === mm.id); if (t) t.state = 'cancelled'; repositionQueue(); return null; }
     if (m('v1/projects/:p/usage')) return demoUsage(q);
     if (m('v1/projects/:p/pulls') && method === 'GET') return { pulls: [] };
+    if (m('v1/projects/:p/board/channels') && method === 'GET') return { channels: demoChannels() };
+    if (m('v1/projects/:p/board/channels') && method === 'POST') return demoCreateChannel(body);
+    if (m('v1/projects/:p/board/posts') && method === 'GET') return demoBoardPosts(q);
+    if (m('v1/projects/:p/board/posts') && method === 'POST') return demoPost(body);
+    if (m('v1/projects/:p/board/ack') && method === 'POST') return demoAck(body);
     if (m('v1/projects/:p/tasks') && method === 'GET') return { tasks: filterTasks(q) };
     if (m('v1/projects/:p/tasks') && method === 'POST') return demoCreateTask(body);
 

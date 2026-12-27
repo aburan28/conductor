@@ -269,6 +269,11 @@ Keep the initial tool set small:
 7. `coord_handoff`
 8. `coord_project_status`
 
+Added since: `coord_capabilities`, `coord_delegate`, `coord_checkpoint`, `coord_quota`,
+`coord_quality_lint`, `coord_list_secrets`, `coord_get_secret`, and the two board tools
+`coord_board_post` / `coord_board_read` (docs/BOARD.md), the only tools through which one
+session's words reach another, and only as deliberate, bounded publications.
+
 High-frequency heartbeat is deliberately not an MCP call. A local adapter sends it directly so no model tokens are consumed.
 
 ### 7.3 Session registry and presence
@@ -2006,6 +2011,10 @@ Do not solve privacy only with task-level rows; enforce visibility at serializat
 - a shared decision log and artifact set are visible;
 - private chats remain private;
 - explicit messages are task comments, not implicit transcript synchronization.
+
+The board (docs/BOARD.md) is where those explicit messages live: project channels of short,
+author-written posts, each optionally naming a task, shown only to those who may see that
+task. A post is published on purpose; nothing is ever lifted from a transcript.
 
 ---
 

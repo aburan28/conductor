@@ -170,6 +170,8 @@ func runCommand(ctx context.Context, name string, args []string) error {
 		return cmdBudget(ctx, args)
 	case "notify":
 		return cmdNotify(ctx, args)
+	case "board":
+		return cmdBoard(ctx, args)
 	case "secrets":
 		return cmdSecrets(ctx, args)
 	case "delphi":

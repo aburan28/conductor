@@ -516,3 +516,21 @@ func Validate[T ~string](value T, allowed []T, field string) error {
 	}
 	return fmt.Errorf("%w: %s=%q", ErrInvalidEnum, field, string(value))
 }
+
+// BoardPostKind says what shape of note a board post is, so a reader can ask for "open
+// questions" or "blockers" without reading every body (docs/BOARD.md).
+type BoardPostKind string
+
+const (
+	BoardNote     BoardPostKind = "note"
+	BoardStatus   BoardPostKind = "status"
+	BoardQuestion BoardPostKind = "question"
+	BoardAnswer   BoardPostKind = "answer"
+	BoardDecision BoardPostKind = "decision"
+	BoardBlocker  BoardPostKind = "blocker"
+	BoardHandoff  BoardPostKind = "handoff"
+)
+
+var AllBoardPostKinds = []BoardPostKind{
+	BoardNote, BoardStatus, BoardQuestion, BoardAnswer, BoardDecision, BoardBlocker, BoardHandoff,
+}

@@ -555,6 +555,11 @@ var EventPayloadAllowlist = map[string]bool{
 	"pending": true, "author": true, "link_source": true, "draft": true, "base": true,
 	// The second task of a conflict edge (conflict.detected).
 	"with_task_ref": true,
+	// The board (board.posted, board.channel_created): where a post landed and what shape it
+	// has. Never the body: a reader fetches that through the board API, which applies the
+	// task's visibility to it.
+	"channel": true, "channel_id": true, "seq": true, "post_id": true, "thread_id": true,
+	"mentions": true,
 }
 
 // SanitizeEventPayload drops any key not on the allowlist. Returns the sanitized map and the
@@ -593,6 +598,23 @@ func dedupe(in []string) []string {
 		}
 	}
 	return out
+}
+
+// MaxBoardBody bounds a board post. It is long enough for a status, a question and its
+// answer, or a handoff note, and far too short for a transcript (docs/BOARD.md).
+const MaxBoardBody = 2000
+
+// MaxBoardTopic bounds a channel's topic line.
+const MaxBoardTopic = 200
+
+// ClampBoardBody truncates a board post body the way ClampSummary does a summary. The result,
+// ellipsis included, fits the schema's bound.
+func ClampBoardBody(s string) string {
+	r := []rune(s)
+	if len(r) <= MaxBoardBody {
+		return s
+	}
+	return string(r[:MaxBoardBody-1]) + "…"
 }
 
 // ClampSummary truncates an agent-supplied summary to a length that cannot carry a

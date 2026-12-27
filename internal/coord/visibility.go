@@ -44,6 +44,9 @@ var (
 		// The other task of a conflict edge (conflict.detected): its ref, which the conflict
 		// radar already shows every member.
 		"with_task_ref": true,
+		// Board posts (board.posted): where and what shape, never the text.
+		"channel": true, "channel_id": true, "seq": true, "post_id": true, "thread_id": true,
+		"mentions": true,
 	}
 	// eventKeysSummary is what team_summary adds: the summary-level description of the work
 	// and its execution identity, as privacy.ProjectTask publishes for the task itself.

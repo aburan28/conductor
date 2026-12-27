@@ -351,6 +351,25 @@ step "18. The swarm view rolls up who is contributing capacity"
 alice swarm >/dev/null || fail "swarm view failed"
 note "runners, live sessions, and shareable budget in one view"
 
+step "18b. The board: the swarm talks, and a private task's post stays private"
+alice board post --kind status --task T-1 "@bob taking dir:internal/router for an hour" >/dev/null
+alice board post --kind blocker --task T-2 "ZQX key rotation waits on the vault" >/dev/null
+bob board post --kind question "is the router test flaky for anyone else?" >/dev/null
+BOB_BOARD=$(bob board --json)
+printf '%s' "$BOB_BOARD" | grep -q 'taking dir:internal/router' || fail "bob cannot read alice's post"
+printf '%s' "$BOB_BOARD" | python3 -c 'import sys,json; sys.exit(0 if any("bob" in p["mentions"] for p in json.load(sys.stdin)["posts"]) else 1)' \
+  || fail "the @bob mention was not recorded"
+if printf '%s' "$BOB_BOARD" | grep -q 'ZQX'; then fail "a post about the private task reached bob"; fi
+alice board --json | grep -q 'ZQX' || fail "alice cannot read her own post about the private task"
+CHANNELS=$(bob board channels --json)
+printf '%s' "$CHANNELS" | grep -q '"name": *"general"' || fail "the general channel was not created on first post"
+bob board general --ack >/dev/null
+bob board channels --json | grep -q '"unread": *0' || fail "bob's read cursor did not advance"
+EVENTS=$(curl -s -H "Authorization: Bearer $BOB_TOKEN" "$ENDPOINT/v1/projects/$PROJECT/events?limit=50")
+printf '%s' "$EVENTS" | grep -q 'board.posted' || fail "no board.posted event on the stream"
+if printf '%s' "$EVENTS" | grep -q 'router for an hour'; then fail "a post's text travelled in an event"; fi
+note "posts cross, mentions land, cursors advance; the private task's post and every body stay off the event bus"
+
 step "19. Daemon-to-daemon peering: two control planes, one mesh, mutual TLS"
 # A second and third daemon join a private CA and dial each other. This is the mesh layer:
 # authenticated connectivity between daemons, with no data replicated across the link.
