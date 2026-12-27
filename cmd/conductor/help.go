@@ -235,6 +235,37 @@ Example:
 
 Run ` + "`conductor budget <subcommand> -h`" + ` for its flags.
 `},
+	{name: "board", group: "Coordinate", short: true, flags: true,
+		subs:    []string{"post", "channels", "channel", "retract", "ack", "watch"},
+		nested:  map[string][]string{"channel": {"create", "archive"}},
+		summary: "the shared message board: post, read, and watch",
+		topic: `conductor board — the project's shared message board
+
+Posts are deliberate publications, visible to the whole project and never captured from
+chats. A post holds at most 2000 characters; @handle mentions someone.
+
+Usage:
+  conductor board [channel] [--since N] [--limit N] [--task T-42] [--kind K,…]
+        [--mention me|HANDLE] [--author me|HANDLE] [--thread ID] [--ack]
+  conductor board post <body…|-> [--channel general] [--kind note] [--task T-42]
+        [--reply-to POST_ID] [--key CLIENT_KEY]        ("-" reads the body from stdin)
+  conductor board channels [--archived]
+  conductor board channel create <name> [--topic T]
+  conductor board channel archive <name>
+  conductor board retract <post-id>
+  conductor board ack <channel> <seq>
+  conductor board watch [channel] [--interval 3s] [--since N]
+
+Every subcommand takes --project and --json. Kinds: note, status, question, answer,
+decision, blocker, handoff.
+
+Example:
+  conductor board post --kind blocker --task T-42 "@rachel the migration lock is held"
+  conductor board general --ack
+  conductor board watch --mention me
+
+Run ` + "`conductor board <subcommand> -h`" + ` for its flags.
+`},
 	{name: "notify", group: "Coordinate", subs: []string{"add", "list", "remove", "test", "events"},
 		summary: "send conflicts, freed territory, stalls and merges to Slack, Discord, or a webhook",
 		topic: `conductor notify — send this project's events to Slack, Discord, or a webhook

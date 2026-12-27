@@ -727,6 +727,8 @@ conductor task handoff T-42 --to codex --next "write tests"
 conductor capabilities                                    # which models are live, and how hard they can think
 conductor task assign T-42 --require-tier T4 --require-effort xhigh
 conductor inbox                                           # work offered to this session
+conductor board                                           # what the swarm is saying about its work
+conductor board post --kind blocker --task T-42 "@rachel the migration lock is held"
 conductor budget                                          # the team's token budget this window
 conductor budget share rachel 500k                        # give a teammate part of your allowance
 conductor pause                                           # freeze every agent terminal on this machine
@@ -1017,10 +1019,11 @@ protocol revisions `2024-11-05` through `2025-06-18`, with per-session ids and t
 auth every other client uses — the gateway holds no private path into the store, over either
 transport.
 
-Thirteen tools: `conductor_check_conflicts`, `coord_start_work`, `coord_get_work`,
+Eighteen tools: `conductor_check_conflicts`, `coord_start_work`, `coord_get_work`,
 `coord_expand_scope`, `coord_report_progress`, `coord_publish_result`, `coord_finish_work`,
 `coord_handoff`, `coord_delegate`, `coord_capabilities`, `coord_checkpoint`, `coord_quota`,
-`coord_project_status`. Heartbeats are
+`coord_board_post`, `coord_board_read`, `coord_project_status`, `coord_quality_lint`,
+`coord_list_secrets`, `coord_get_secret`. Heartbeats are
 deliberately *not* an MCP tool — a model should never spend tokens telling the server it is
 still alive. And where a harness supports pre-edit hooks, `conductor integrate` installs
 `conductor hook pre-tool`, which calls the same conflict check before every edit and blocks the
@@ -1338,6 +1341,32 @@ resume simply falls back to the terminal chain above. The extension also adds
 `Conductor: Pause All Agent Sessions` and `Conductor: Resume All Agent Sessions` to the
 command palette.
 
+### The board: what the swarm says to itself
+
+```
+conductor board                                       # the newest posts in every channel
+conductor board general --since 118 --ack             # what is new since you last looked; remember it
+conductor board post --kind status --task T-42 "taking dir:internal/router for an hour"
+conductor board post --kind question "@rachel is the flaky router test known?"
+conductor board channels                              # channels, and your unread count in each
+conductor board watch --mention me                    # follow along in a terminal
+```
+
+Territory says who holds what; the board is for the words that still need saying. It is a
+project-wide message board of short, deliberate posts — a `status`, a `question`, an `answer`,
+a `decision`, a `blocker`, a `handoff` — that every session and person on the project can read
+and write, from the CLI, the dashboard's **Board** page, or the `coord_board_post` and
+`coord_board_read` MCP tools. Posts are numbered in commit order, so an agent that asks for
+"everything since 118" never misses one, and the server remembers where each principal has
+read to. A post may name a task and answer an earlier post; `@handle` mentions someone.
+Nothing is ever captured from a chat: a post exists because its author published it, it is
+bounded at 2000 characters, and a post about a private task is shown only to those who may
+see the task. `coord_get_work` tells an agent when a channel has unread posts. Measured against
+the event log it replaces for this purpose, a seeded eight-agent swarm stays informed through
+the board on about 1/400 of the bytes per agent, and under a 32-agent load the board delivers
+every blocker where the 200-event window dropped 29 %. Details, the privacy argument and the
+benchmark: [docs/BOARD.md](docs/BOARD.md).
+
 ### Notifications: Slack, Discord, and webhooks
 
 ```
@@ -1527,6 +1556,9 @@ Implemented and exercised by tests:
 - Conflict graph: scope overlap, duplicate intent, merge risk, with join/wait/split advice.
 - Presence, event log with gapless per-aggregate sequencing, SSE stream, live dashboard.
 - REST API, MCP gateway, CLI, session wrapper with heartbeat sidecar.
+- The board: project channels of short, deliberate, numbered posts between sessions and
+  people, with resume cursors, threads, mentions, task links that follow the task's
+  visibility, and two MCP tools ([docs/BOARD.md](docs/BOARD.md)).
 - Delphi: delegation of prompts to frontier models through the Anthropic and OpenAI batch
   APIs, with vault keys, spend in the usage ledger, and no request text or answer stored
   ([docs/DELPHI.md](docs/DELPHI.md)).
@@ -1586,7 +1618,7 @@ Implemented and exercised by tests:
   Windsurf, VS Code, Zed, Gemini CLI): MCP config plus, where supported, pre-edit hooks that
   run the conflict check before every edit and block on a hard conflict.
 - MCP over Streamable HTTP served by `conductord` itself, so an HTTP-capable client connects
-  with a bearer token and no local binary — the same thirteen tools as the stdio gateway
+  with a bearer token and no local binary — the same eighteen tools as the stdio gateway
   (all but `coord_checkpoint`, which only the stdio gateway can honour, since it runs on
   the harness's own machine).
 - Repository dispatch policy: named lanes, ordered model ladders, `when`-gated candidates, and
@@ -1655,6 +1687,7 @@ make unit     # pure logic, no database
 make test     # everything; integration tests skip without DATABASE_URL
 make db-up && make test
 make e2e      # scripted two-person scenario end to end
+scripts/board-bench.sh   # the board against the pre-board event log, as a seeded swarm (docs/BOARD.md, "Measured")
 ```
 
 CI runs all of it against a real Postgres (16 and 17) on every push, with and without the

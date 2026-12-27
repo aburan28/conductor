@@ -110,8 +110,12 @@ exist in the notify catalog.
 **Notifications.** Channels are per project (webhook, Slack, Discord), managed by maintainers.
 Nothing is per person: no "notify me about T-42", no in-app inbox for a human, no email.
 
-**Comments.** DESIGN.md §24.4 promises "explicit messages are task comments". There is no
-comments table or API.
+**Comments.** DESIGN.md §24.4 promises "explicit messages are task comments". The board
+(docs/BOARD.md, migration 0021) now provides them as project-wide channels of bounded,
+author-written posts that may name a task (`board_posts.task_id`), with `@handle` mentions,
+threads, per-principal read cursors, `conductor board`, a dashboard page, and the
+`coord_board_post` / `coord_board_read` tools. Watchers and the per-person inbox below are
+still unbuilt; a post about a task is the "task comment" §4.2 describes.
 
 **Peering.** Two daemons can form a mutual-TLS mesh that carries identity and reachability only
 (`internal/peer`); no project data crosses it. Two people on different machines collaborate by

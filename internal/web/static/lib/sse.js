@@ -14,6 +14,7 @@ export const EVENT_TYPES = [
   'conflict.detected', 'conflict.resolved', 'conflict.blocked', 'conflict.suggest_join', 'scope.expanded', 'scope.granted', 'scope.blocked',
   'queue.enqueued', 'queue.granted', 'queue.released', 'queue.expired', 'queue.cancelled',
   'swarm.joined', 'swarm.left', 'member.added', 'member.removed', 'usage.recorded',
+  'board.posted', 'board.channel_created',
 ];
 
 export function connectStream(url, { onEvent, onState }) {

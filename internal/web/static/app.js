@@ -24,6 +24,7 @@ import queue from './views/queue.js';
 import conflicts from './views/conflicts.js';
 import usage from './views/usage.js';
 import events from './views/events.js';
+import board from './views/board.js';
 import integrations from './views/integrations.js';
 import settings from './views/settings.js';
 import adminView from './views/admin.js';
@@ -39,6 +40,7 @@ const CORE = [
   { path: '/people', name: 'people', label: 'People', icon: 'people', view: people, key: 'p' },
 ];
 const MORE = [
+  { path: '/board', name: 'board', label: 'Board', icon: 'events', view: board, key: 'b', desc: 'What sessions and people are saying about their work' },
   { path: '/conflicts', name: 'conflicts', label: 'Conflicts', icon: 'conflicts', view: conflicts, key: 'c', desc: 'Every open collision between two pieces of work, and how to settle it.' },
   { path: '/fleet', name: 'fleet', label: 'Fleet', icon: 'fleet', view: fleet, key: 'f', desc: 'Runners, the models live right now, and the model catalog.' },
   { path: '/swarm', name: 'swarm', label: 'Swarm', icon: 'swarm', view: swarm, key: 'w', feature: 'swarm', desc: 'Capacity teammates pool through their runners and sessions.' },

@@ -249,6 +249,24 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .prio { font-family: var(--mono); font-size: 11px; }
 .risk-high, .risk-critical { color: var(--danger); }
 
+/* ---------- message board ---------- */
+.msgboard { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+.chan-list { display: flex; flex-direction: column; gap: 2px; }
+.chan { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; min-width: 0; }
+.chan:hover { background: var(--bg-hover); }
+.chan.active { background: var(--accent-soft); color: var(--accent-text); }
+.chan-name { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.chan-topic { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.chan-list > .btn { margin-top: 8px; align-self: flex-start; }
+.msg-list { max-height: 55vh; overflow-y: auto; }
+.msg { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.msg:last-child { border-bottom: 0; }
+.msg.reply { margin-left: 24px; padding-left: 10px; border-left: 2px solid var(--border-strong); }
+.msg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
+.msg-head .btn { margin-left: auto; }
+.msg-body { margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 820px) { .msgboard { grid-template-columns: minmax(0, 1fr); } }
+
 /* ---------- conflicts ---------- */
 .conflict { border-left: 3px solid var(--warn); padding: 8px 12px; margin-bottom: 10px; background: var(--bg-sunken); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .conflict.high, .conflict.critical { border-left-color: var(--danger); }

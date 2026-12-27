@@ -439,6 +439,8 @@ var privateMarkers = []string{
 	"ZQXHANDOFFWORK", "ZQXDECISION", "ZQXQUESTION", "ZQXPATH", "ZQXWORKTREE",
 	// A pull request of the private task (docs/COLLABORATION.md §4.5): its title and branch.
 	"ZQXPRTITLE", "ZQXPRBRANCH",
+	// A board post about the private task (docs/BOARD.md): its text.
+	"ZQXBOARDPOST",
 }
 
 // TestNoGETRouteLeaksAPrivateTask builds a private task with an attempt, progress, a handoff,
@@ -505,6 +507,16 @@ func TestNoGETRouteLeaksAPrivateTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A board post naming the private task, in a thread, so the channel list, the post list
+	// and the thread view are all asked for it.
+	if code, body := h.do(h.aliceTok, http.MethodPost, h.projectPath("/board/posts"),
+		map[string]any{"body": "ZQXBOARDPOST billing rework is half done", "kind": "status", "task": started.TaskID}); code != http.StatusCreated {
+		t.Fatalf("board post = %d\n%s", code, body)
+	}
+	if _, body := h.do(h.aliceTok, http.MethodGet, h.projectPath("/board/posts?task="+started.TaskID), nil); !strings.Contains(string(body), "ZQXBOARDPOST") {
+		t.Fatalf("the owner cannot see their own board post:\n%s", body)
+	}
+
 	// The owner sees their own words — otherwise this test proves nothing.
 	if _, body := h.do(h.aliceTok, http.MethodGet, h.projectPath("/pulls"), nil); !strings.Contains(string(body), "ZQXPRTITLE") || !strings.Contains(string(body), "ZQXPRBRANCH") {
 		t.Fatalf("the owner cannot see their own pull request:\n%s", body)
@@ -564,6 +576,11 @@ func TestNoGETRouteLeaksAPrivateTask(t *testing.T) {
 		// answers are fetched from the provider. Walked so a new GET cannot skip the check.
 		"/v1/projects/{project}/delphi", "/v1/projects/{project}/delphi/{ref}", "/v1/projects/{project}/delphi/profiles",
 		"/v1/projects/{project}/delphi/{ref}/answer",
+		// The board (docs/BOARD.md): channels carry names and counts; posts about a private
+		// task are left out for anyone who may not see the task, however they are asked for.
+		"/v1/projects/{project}/board/channels", "/v1/projects/{project}/board/posts",
+		"/v1/projects/{project}/board/posts?task={task}", "/v1/projects/{project}/board/posts?channel=general&since=0&kind=status",
+		"/v1/projects/{project}/board/posts?mention=me", "/v1/projects/{project}/board/posts?author=alice",
 		// The stream is read separately below; it never ends on its own.
 	}
 	assertRoutesCovered(t, append(routes, "/v1/projects/{project}/events/stream"))

@@ -224,6 +224,8 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		quotaToolDefinition(),
+		boardToolDefinitions()[0],
+		boardToolDefinitions()[1],
 		{
 			"name": "coord_project_status",
 			"description": "Who is working on what right now, plus open conflicts. Shows tasks, owners, scopes, and " +
@@ -332,6 +334,10 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 		return s.listSecrets(ctx, raw)
 	case "coord_get_secret":
 		return s.getSecret(ctx, raw)
+	case "coord_board_post":
+		return s.boardPost(ctx, raw)
+	case "coord_board_read":
+		return s.boardRead(ctx, raw)
 	default:
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
@@ -458,6 +464,9 @@ func (s *Server) getWork(ctx context.Context, raw json.RawMessage) (any, error) 
 	}
 	if offers := s.offers(ctx); offers != "" {
 		out += "\n\n" + offers
+	}
+	if board := s.boardDigest(ctx); board != "" {
+		out += "\n\n" + board
 	}
 	return toolResult(out, false), nil
 }

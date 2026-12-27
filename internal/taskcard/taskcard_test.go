@@ -136,6 +136,8 @@ func TestInstructionCarriesHandoffNotTranscript(t *testing.T) {
 		"go test ./...",
 		"failed (exit 1)",
 		"Follow the rules.",
+		"coord_board_read with task=T-9",
+		"coord_board_post",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("instruction missing %q", want)

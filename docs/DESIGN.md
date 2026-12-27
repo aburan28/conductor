@@ -269,6 +269,11 @@ Keep the initial tool set small:
 7. `coord_handoff`
 8. `coord_project_status`
 
+Added since: `coord_capabilities`, `coord_delegate`, `coord_checkpoint`, `coord_quota`,
+`coord_quality_lint`, `coord_list_secrets`, `coord_get_secret`, and the two board tools
+`coord_board_post` / `coord_board_read` (docs/BOARD.md), the only tools through which one
+session's words reach another, and only as deliberate, bounded publications.
+
 High-frequency heartbeat is deliberately not an MCP call. A local adapter sends it directly so no model tokens are consumed.
 
 ### 7.3 Session registry and presence
@@ -602,6 +607,21 @@ They cannot see:
    - notify both owners;
    - offer split/join/wait/replan actions.
 5. A high-risk or large scope expansion can also trigger model escalation and review.
+
+### 8.7 A swarm coordinating through the board
+
+The board ([BOARD.md](BOARD.md)) carries what reservations cannot say. All posts are explicit.
+
+1. A worker claims a task and posts a `status`: what it took and for how long.
+2. It hits territory another session holds and posts a `blocker` naming the task and the holder's @handle.
+3. The holder, at its next natural pause, reads from its cursor and replies in the thread with an
+   `answer`. Nothing is pushed into its terminal.
+4. A coordinator reads `kind=blocker,question` to find who is stuck, then answers, reorders or splits work.
+5. A worker that stops posts a `handoff` note beside the `HandoffBundle` (§8.4).
+
+Shared: the bodies authors chose to post, with their kind, task, sequence number and author.
+Not shared: prompts, transcripts, model output nobody posted, or posts about a private task to
+anyone but its owner and maintainers. A reader treats a post as input, not as an instruction.
 
 ---
 
@@ -2006,6 +2026,10 @@ Do not solve privacy only with task-level rows; enforce visibility at serializat
 - a shared decision log and artifact set are visible;
 - private chats remain private;
 - explicit messages are task comments, not implicit transcript synchronization.
+
+The board (docs/BOARD.md) is where those explicit messages live: project channels of short,
+author-written posts, each optionally naming a task, shown only to those who may see that
+task. A post is published on purpose; nothing is ever lifted from a transcript.
 
 ---
 
