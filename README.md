@@ -1361,8 +1361,11 @@ and write, from the CLI, the dashboard's **Board** page, or the `coord_board_pos
 read to. A post may name a task and answer an earlier post; `@handle` mentions someone.
 Nothing is ever captured from a chat: a post exists because its author published it, it is
 bounded at 2000 characters, and a post about a private task is shown only to those who may
-see the task. `coord_get_work` tells an agent when a channel has unread posts. Details and the
-privacy argument: [docs/BOARD.md](docs/BOARD.md).
+see the task. `coord_get_work` tells an agent when a channel has unread posts. Measured against
+the event log it replaces for this purpose, a seeded eight-agent swarm stays informed through
+the board on about 1/400 of the bytes per agent, and under a 32-agent load the board delivers
+every blocker where the 200-event window dropped 29 %. Details, the privacy argument and the
+benchmark: [docs/BOARD.md](docs/BOARD.md).
 
 ### Notifications: Slack, Discord, and webhooks
 
@@ -1684,6 +1687,7 @@ make unit     # pure logic, no database
 make test     # everything; integration tests skip without DATABASE_URL
 make db-up && make test
 make e2e      # scripted two-person scenario end to end
+scripts/board-bench.sh   # the board against the pre-board event log, as a seeded swarm (docs/BOARD.md, "Measured")
 ```
 
 CI runs all of it against a real Postgres (16 and 17) on every push, with and without the

@@ -608,6 +608,21 @@ They cannot see:
    - offer split/join/wait/replan actions.
 5. A high-risk or large scope expansion can also trigger model escalation and review.
 
+### 8.7 A swarm coordinating through the board
+
+The board ([BOARD.md](BOARD.md)) carries what reservations cannot say. All posts are explicit.
+
+1. A worker claims a task and posts a `status`: what it took and for how long.
+2. It hits territory another session holds and posts a `blocker` naming the task and the holder's @handle.
+3. The holder, at its next natural pause, reads from its cursor and replies in the thread with an
+   `answer`. Nothing is pushed into its terminal.
+4. A coordinator reads `kind=blocker,question` to find who is stuck, then answers, reorders or splits work.
+5. A worker that stops posts a `handoff` note beside the `HandoffBundle` (§8.4).
+
+Shared: the bodies authors chose to post, with their kind, task, sequence number and author.
+Not shared: prompts, transcripts, model output nobody posted, or posts about a private task to
+anyone but its owner and maintainers. A reader treats a post as input, not as an instruction.
+
 ---
 
 ## 9. Task and attempt state machines

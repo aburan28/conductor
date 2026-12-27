@@ -115,6 +115,68 @@ does not carry attachments or diffs (those are artifacts and pull requests), and
 from it is an instruction. An agent treats a post as another principal's input to weigh,
 exactly as it treats a task card written by someone else.
 
+## Measured
+
+Correctness is covered by tests; this section is about whether the board changes anything for
+a swarm, measured against what Conductor could do before it. `scripts/board-bench.sh` runs the
+experiment on a throwaway control plane; the raw results below are in `docs/board-bench/`.
+
+**Design (fixed before the first run).** N agents, each a distinct principal with a claimed
+task and a running attempt. Every agent reports progress every `CHATTER_S` seconds, as a live
+swarm does; that is the noise an observer must sift and it is identical in both arms. Every
+`FACT_S` seconds a seeded agent raises a blocker addressed to another seeded agent, carrying a
+unique marker. Every agent polls for new facts every `POLL_S` seconds in both arms.
+
+- *events* arm (before the board): the blocked agent publishes the fact the only way it
+  could, as the `blocker` field of `coord_report_progress`; observers poll
+  `GET /events?limit=200` and scan `attempt.progress` payloads. No addressing exists, so every
+  agent reads everything.
+- *board* arm: the blocked agent posts `kind=blocker` with `@handle`; observers poll
+  `GET /board/posts?since=<cursor>&kind=blocker,question`.
+
+Same seeds per repetition in both arms, arms alternate order, one warm control plane and
+database. Metrics: completeness (facts the addressed agent observed / facts published), bytes
+each observer downloaded, bytes per fact observed, and the bytes an agent reads to answer
+"what blocks whom right now" once (`/status` + `/events` versus one board read).
+
+**Main condition**: N = 8, 90 s runs, `POLL_S` 3, `FACT_S` 6, `CHATTER_S` 2, 3 repetitions
+(medians over repetitions; 14 facts per run).
+
+| metric | events | board | ratio |
+|---|---:|---:|---:|
+| completeness (addressed agent) | 1.00 | 1.00 | 1.0 |
+| bytes downloaded per agent per run | 3 375 571 | 7 921 | 426× |
+| bytes per fact observed | 1 928 898 | 4 526 | 426× |
+| bytes to answer "what blocks whom" once | 119 681 | 16 189 | 7.4× |
+
+**Load condition**: N = 32, 60 s, `CHATTER_S` 0.4 (about 80 progress events per second),
+`FACT_S` 4, one repetition.
+
+| metric | events | board | ratio |
+|---|---:|---:|---:|
+| completeness (addressed agent) | 0.71 | 1.00 | — |
+| completeness (any other agent) | 0.79 | 1.00 | — |
+| detection latency p50 / p95 (s) | 1.68 / 2.72 | 1.66 / 2.66 | 1.0 |
+| bytes downloaded per agent per run | 2 251 721 | 7 554 | 298× |
+| bytes to answer "what blocks whom" once | 116 295 | 30 371 | 3.8× |
+
+**What this shows.** Staying informed through the board costs two to three orders of magnitude
+less data per agent than scanning the event log, because a sequence cursor returns only what is
+new and a kind filter returns only what matters; and the board loses nothing under load, where
+the 200-event window of `/events` scrolled past 29 % of the blockers between polls of a
+32-agent swarm. For an LLM agent, bytes read are context tokens spent, so the one-shot
+"what blocks whom" figure is the cost of one such question in a session (4–7× cheaper here,
+and the gap widens as the event log grows, since the board read is bounded by the number of
+blockers, not by everything that happened).
+
+**What this does not show.** Detection latency is bounded below by the poll period in both
+arms and is the same; the board's wake-up paths (`board.posted` on the SSE stream, and the
+digest at the end of `coord_get_work`) were not exercised. Nothing here measures whether
+agents *answer* each other better, which would need live models and a task-level outcome;
+threads, mentions and the `question`/`answer`/`decision` kinds exist for that and are
+unmeasured. One repetition in the load condition is a demonstration of the failure mode, not
+an estimate of its rate.
+
 ## Schema
 
 Migration `0021_board.sql`: `board_channels` (one name per project), `board_posts` (the
