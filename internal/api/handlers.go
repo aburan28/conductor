@@ -107,6 +107,7 @@ func (s *Server) routes() {
 	s.quotaRoutes(m)
 	s.lifecycleRoutes(m)
 	s.notifyRoutes(m)
+	s.coordinationRoutes(m)
 	s.secretRoutes(m)
 	s.inferenceRoutes(m)
 	s.delphiRoutes(m)
@@ -945,7 +946,12 @@ type claimBody struct {
 	BaseSHA         string                `json:"base_sha"`
 	WorktreePath    string                `json:"worktree_path"`
 	Scopes          []domain.ScopeRequest `json:"scopes"`
-	AllowWarnings   bool                  `json:"allow_warnings"`
+	// AllowWarnings proceeds when the requested scopes overlap someone else's advisorily.
+	// It is a pointer so that "not sent" and "sent as false" differ: the default is true,
+	// because an overlap no longer refuses anyone and a claim that failed on one would be
+	// a block by another name. A caller that genuinely wants to be stopped by any overlap
+	// sends false explicitly.
+	AllowWarnings *bool `json:"allow_warnings"`
 }
 
 func (s *Server) claimTask(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -975,7 +981,7 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request, p domain.Prin
 		WorkflowSHA: project.WorkflowSHA, ProjectConfigSHA: project.ConfigSHA,
 		LeaseTTL: coord.ClaimLeaseTTL(project.Config, body.SessionID, body.RunnerID),
 		Scopes:   body.Scopes, ScopePolicy: config.ScopePolicyFrom(project.Config),
-		AllowWarnings:     body.AllowWarnings,
+		AllowWarnings:     body.AllowWarnings == nil || *body.AllowWarnings,
 		MemberTokenBudget: project.Config.Budget.MemberTokens,
 	})
 	if err != nil {
@@ -994,10 +1000,15 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request, p domain.Prin
 		s.fail(w, r, err)
 		return
 	}
+	// Claiming contested territory from the CLI introduces the two efforts exactly as
+	// start-work does. Without this, `conductor task claim` would be the one way into a
+	// collision that opens no channel.
+	channels := s.svc.EnsureCoordination(r.Context(), caller, project, result.Task.ID,
+		domain.OutcomeCoordinate, result.Warnings, nil)
 	s.ok(w, r, http.StatusOK, map[string]any{
 		"task": view, "attempt": result.Attempt, "lease": result.Lease,
 		"fence": result.Fence, "reservations": result.Reservations,
-		"warnings": result.Warnings,
+		"warnings": result.Warnings, "channels": channels,
 	})
 }
 

@@ -119,6 +119,9 @@ type ProjectFile struct {
 		DuplicatePolicy           string `yaml:"duplicatePolicy"`
 		WriteConflictPolicy       string `yaml:"writeConflictPolicy"`
 		ReadWriteConflictPolicy   string `yaml:"readWriteConflictPolicy"`
+		// AutoOpenChannels is "off", "overlap" (default) or "all": which overlaps open a
+		// coordination channel between the converging tasks.
+		AutoOpenChannels string `yaml:"autoOpenChannels"`
 	} `yaml:"coordination"`
 	Execution struct {
 		Isolation             string `yaml:"isolation"`
@@ -165,6 +168,8 @@ type PoliciesFile struct {
 		WriteWrite                string  `yaml:"write_write"`
 		ReadWrite                 string  `yaml:"read_write"`
 		ProtectedAny              string  `yaml:"protected_any"`
+		ProtectedVsWrite          string  `yaml:"protected_vs_write"`
+		SpeculativeVsWrite        string  `yaml:"speculative_vs_write"`
 		EnforcementLevel          string  `yaml:"enforcement_level"`
 	} `yaml:"conflict"`
 	Budget struct {
@@ -382,6 +387,22 @@ func (b Bundle) ProjectConfig() domain.ProjectConfig {
 	} else if v := b.Project.Coordination.ReadWriteConflictPolicy; v == "warn" {
 		c.ReadWriteConflict = domain.OutcomeAllowWithWarning
 	}
+	// protected_any sets both protected cells; protected_vs_write then narrows the write
+	// half, so a project can leave reads advisory while still refusing a second writer on a
+	// migration lane.
+	if v := b.Policies.Conflict.ProtectedAny; v != "" {
+		c.ProtectedVsRead = domain.Outcome(v)
+		c.ProtectedConflict = domain.Outcome(v)
+	}
+	if v := b.Policies.Conflict.ProtectedVsWrite; v != "" {
+		c.ProtectedConflict = domain.Outcome(v)
+	}
+	if v := b.Policies.Conflict.SpeculativeVsWrite; v != "" {
+		c.SpeculativeConflict = domain.Outcome(v)
+	}
+	if v := b.Project.Coordination.AutoOpenChannels; v != "" {
+		c.CoordinationAutoOpen = v
+	}
 
 	if v := b.Policies.Concurrency.MaxConcurrentAttempts; v > 0 {
 		c.MaxConcurrentAttempts = v
@@ -448,6 +469,13 @@ func (b Bundle) ScopePolicy() resource.Policy {
 	}
 	if v := b.Policies.Conflict.ProtectedAny; v != "" {
 		p.ProtectedVsNonWrite = domain.Outcome(v)
+		p.ProtectedVsWrite = domain.Outcome(v)
+	}
+	if v := b.Policies.Conflict.ProtectedVsWrite; v != "" {
+		p.ProtectedVsWrite = domain.Outcome(v)
+	}
+	if v := b.Policies.Conflict.SpeculativeVsWrite; v != "" {
+		p.SpeculativeVsWrite = domain.Outcome(v)
 	}
 	return p
 }
@@ -461,6 +489,15 @@ func ScopePolicyFrom(c domain.ProjectConfig) resource.Policy {
 	}
 	if c.ReadWriteConflict != "" {
 		p.ReadWrite = c.ReadWriteConflict
+	}
+	if c.ProtectedConflict != "" {
+		p.ProtectedVsWrite = c.ProtectedConflict
+	}
+	if c.ProtectedVsRead != "" {
+		p.ProtectedVsNonWrite = c.ProtectedVsRead
+	}
+	if c.SpeculativeConflict != "" {
+		p.SpeculativeVsWrite = c.SpeculativeConflict
 	}
 	return p
 }

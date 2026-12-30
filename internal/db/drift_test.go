@@ -56,9 +56,10 @@ func TestScopeExpansionIsGrantedWhenFree(t *testing.T) {
 	}
 }
 
-// Drifting into someone else's territory must be refused, and the refusal must name the
-// holder so the agent can be paused with an actionable reason.
-func TestScopeExpansionIsBlockedByAnotherHolder(t *testing.T) {
+// Drifting into someone else's territory is granted under the default policy and must name
+// the holder, so the agent can be told who else is there. A project that opts back into
+// refusal still gets one, and the pause path it feeds still works.
+func TestScopeExpansionIntoHeldTerritory(t *testing.T) {
 	f := newFixture(t)
 	mine := f.newTask(t, "My work")
 	theirs := f.newTask(t, "Their work")
@@ -74,22 +75,56 @@ func TestScopeExpansionIsBlockedByAnotherHolder(t *testing.T) {
 		t.Fatalf("alice claim: %v", err)
 	}
 
-	_, conflicts, err := f.store.AcquireScopes(f.ctx, AcquireScopesParams{
+	drift := AcquireScopesParams{
 		ProjectID: f.project.ID, TaskID: mine.ID,
 		AttemptID: claim.Attempt.ID, LeaseID: claim.Lease.ID, PrincipalID: f.alice.ID,
 		Requests: []domain.ScopeRequest{
 			{Resource: "path:internal/api/handler.go", Mode: domain.ModeWriteExclusive}},
 		Source: domain.SourceObserved,
 		Policy: resource.DefaultPolicy(), AllowWarnings: true,
-	})
-	if !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("drifting into held territory = %v, want ErrConflict", err)
 	}
+	granted, conflicts, err := f.store.AcquireScopes(f.ctx, drift)
+	if err != nil {
+		t.Fatalf("drifting into held territory = %v, want it granted and coordinated", err)
+	}
+	if len(granted) == 0 {
+		t.Error("expansion reported no grant")
+	}
+	// Granting it does not mean staying quiet about it: the holder must still be named, or
+	// the agent has no way to find out it is not alone.
 	if len(conflicts) == 0 {
-		t.Fatal("blocked without naming a holder; the agent cannot be told what to do")
+		t.Fatal("granted without naming a holder; the agent cannot be told who else is there")
 	}
 	if conflicts[0].HolderOwner != "bob" || conflicts[0].HolderTaskRef != theirs.Ref {
 		t.Errorf("conflict does not identify the holder: %+v", conflicts[0])
+	}
+	if conflicts[0].Outcome != domain.OutcomeCoordinate {
+		t.Errorf("outcome = %s, want coordinate", conflicts[0].Outcome)
+	}
+
+	// Under a policy that opts back into refusal, the same drift is refused, which is what
+	// the paused-attempt path below exists for.
+	strict := f.newTask(t, "Strict work")
+	strictClaim, err := f.store.Claim(f.ctx, f.claimParams(strict, f.alice,
+		domain.ScopeRequest{Resource: "path:internal/other/x.go", Mode: domain.ModeWriteExclusive}))
+	if err != nil {
+		t.Fatalf("strict claim: %v", err)
+	}
+	strictPolicy := resource.DefaultPolicy()
+	strictPolicy.WriteWrite = domain.OutcomeBlockConflict
+	_, strictConflicts, err := f.store.AcquireScopes(f.ctx, AcquireScopesParams{
+		ProjectID: f.project.ID, TaskID: strict.ID,
+		AttemptID: strictClaim.Attempt.ID, LeaseID: strictClaim.Lease.ID, PrincipalID: f.alice.ID,
+		Requests: []domain.ScopeRequest{
+			{Resource: "path:internal/api/other.go", Mode: domain.ModeWriteExclusive}},
+		Source: domain.SourceObserved,
+		Policy: strictPolicy, AllowWarnings: true,
+	})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("strict drift = %v, want ErrConflict", err)
+	}
+	if len(strictConflicts) == 0 {
+		t.Error("strict refusal named no holder")
 	}
 
 	// The attempt can then be paused, which is what the runner does on a blocked expansion.

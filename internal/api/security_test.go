@@ -516,11 +516,35 @@ func TestNoGETRouteLeaksAPrivateTask(t *testing.T) {
 		t.Fatalf("the owner cannot see their own attempt's paths:\n%s", body)
 	}
 
+	// A coordination channel whose members include the private task. The channel is the
+	// newest way two tasks become visible to each other, so it is also the newest way a
+	// private task's title could escape; the walk below reads it as a non-owner.
+	channel, _, err := h.store.OpenCoordination(ctx, db.OpenCoordinationParams{
+		OrganizationID: h.org.ID, ProjectID: h.project.ID,
+		OverlapKey: "walk-overlap", Topic: "dir:internal/billing",
+		Reason: domain.OutcomeCoordinate, Resources: []string{"dir:internal/billing"},
+		OpenedBy: h.alice.ID,
+		Members: []db.CoordinationMemberParams{
+			{TaskID: domain.ID(started.TaskID), PrincipalID: h.alice.ID, Role: domain.RoleHolder},
+		},
+		OpeningNote: "opened over dir:internal/billing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.PostCoordination(ctx, db.PostCoordinationParams{
+		ChannelID: channel.ID, ProjectID: h.project.ID, PrincipalID: h.alice.ID,
+		TaskID: domain.ID(started.TaskID), Kind: domain.KindFinding, Body: "ZQXCHANNEL finding",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	subst := map[string]string{
 		"{project}": h.project.ID, "{task}": started.TaskID, "{attempt}": started.AttemptID,
 		"{session}": session.ID, "{ticket}": ticket.ID, "{provider}": "google",
 		"{id}": string(h.alice.ID), "{name}": "does-not-exist", "{ref}": "does-not-exist",
 		"{owner}": "acme", "{repo}": "widgets", "{number}": "7",
+		"{channel}": channel.Ref,
 	}
 	routes := []string{
 		"/v1/whoami", "/v1/projects", "/v1/projects/{project}", "/v1/projects/{project}/members",
@@ -553,6 +577,11 @@ func TestNoGETRouteLeaksAPrivateTask(t *testing.T) {
 		"/scim/v2/Users", "/scim/v2/Users/{id}", "/scim/v2/Groups", "/scim/v2/Groups/{id}",
 		"/v1/projects/{project}/github/issues", "/v1/tasks/{task}/issue",
 		"/v1/projects/{project}/notifications",
+		// Coordination channels: refs, territory and posted messages. A channel takes the
+		// narrowest visibility of its members, so one holding a private task must not hand
+		// a non-owner that task's title.
+		"/v1/projects/{project}/coordination?all=true",
+		"/v1/projects/{project}/coordination/{channel}",
 		// Project secrets: names/hints only on list/export; get returns a value but never
 		// task private markers. Walked so a new GET cannot skip the privacy check.
 		"/v1/projects/{project}/secrets", "/v1/projects/{project}/secrets/export",

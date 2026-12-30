@@ -103,14 +103,33 @@ source <(conductor completion bash)   # tab completion; also zsh and fish
 ```
 $ conductor check --summary "add retry-aware model routing" --scope dir:internal/router
 
-block_conflict: scope conflict on dir:internal/router
+Go ahead — and you are not alone here: scope overlap on dir:internal/router
 
-  alice holds dir:internal/router for T-1 (write_exclusive).
-  Wait for it, split your scope, or join their task.
+  alice is working dir:internal/router for T-1 (write_exclusive). You are not blocked.
+  Before you edit it, read the coordination channel for what they have already tried,
+  and post what you are about to change — that is what stops the two of you writing
+  the same patch twice.
+
+  coordinate  dir:internal/router held by alice for T-1 (write_exclusive)
+
+  channel   CH-4  dir:internal/router
+            conductor channel show CH-4
 ```
 
 That is the whole product in one command. Everything else exists to make that answer correct,
 fast, and safe to trust.
+
+**Conductor does not refuse work.** It used to: an overlapping write was answered with
+`block_conflict` and the second agent was told to wait. That was the wrong lever. A refused
+agent does not stop — it edits anyway, rewords its summary until the check passes, or works
+somewhere Conductor cannot see — and the refusal threw away the one moment when both efforts
+were identified, reachable, and still cheap to merge. Conductor now spends that moment on a
+channel instead: both sides carry on, and each can see what the other has already tried.
+
+A project that has a resource where concurrent work is destructive rather than merely
+wasteful — a migration lane, a generated schema — sets that cell back to `block_conflict` in
+`.conductor/policies.yaml`. Refusal is available; it is just no longer the default answer to
+"two people care about this file".
 
 It also catches the harder case — two people describing the same work in different words, with
 no overlapping files yet:
@@ -122,6 +141,27 @@ suggest_join: similar work already in flight
 
   T-3 (owner alice) looks like the same work. Join it, or narrow your scope.
 ```
+
+Neither answer stops you. Both of them tell you where the other effort is.
+
+```
+$ conductor channel show CH-4
+CH-4  dir:internal/router  [open]
+  T-1 (alice) held first
+  T-7 (bob)
+
+  2026-03-04T10:02:11Z  note      conductor
+      Opened because bob and T-1 (alice) are both working dir:internal/router.
+      Neither is blocked. Post what you have already tried and what you are about to
+      change, so the overlap is spent once rather than twice.
+  2026-03-04T10:09:40Z  finding   alice
+      The retry loop is in router.go, not dispatch.go — dispatch is a red herring.
+
+$ conductor channel post CH-4 --kind direction "Taking the backoff; leaving router.go to you"
+```
+
+A channel carries what someone chose to write, the same as a task summary, and is clamped to
+the same length. Prompts, transcripts and model output never enter one.
 
 Alice wrote "Implement the team invite flow with email invitations and acceptance". The server
 never saw either sentence in a form it can read back: both were reduced to HMAC'd token sets

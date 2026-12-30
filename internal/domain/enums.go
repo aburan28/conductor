@@ -489,11 +489,40 @@ const (
 	OutcomeSuggestSplit     Outcome = "suggest_split"
 	OutcomeSuggestWait      Outcome = "suggest_wait"
 	OutcomeSuggestSupersede Outcome = "suggest_supersede"
+	// OutcomeCoordinate is the default answer where earlier versions returned a block: the
+	// overlap is real and worth knowing about, and both efforts proceed anyway with a
+	// coordination channel opened between them (DESIGN.md §11.7).
+	//
+	// Refusing was the wrong lever. A refused agent does not stop working — it works around
+	// the refusal, and the team loses the one moment when both sides were identifiable and
+	// reachable. Coordinating keeps that moment and spends it on a channel instead.
+	OutcomeCoordinate Outcome = "coordinate"
 )
 
 // Blocks reports whether the outcome forbids the caller from proceeding.
+//
+// No default policy produces a blocking outcome any more. The two block outcomes remain
+// because a project may opt back into refusal per matrix cell (.conductor/policies.yaml
+// `conflict.writeWrite`, `conflict.protectedVsWrite`, …) for resources that are genuinely
+// unsafe to touch concurrently, such as a migration lane.
 func (o Outcome) Blocks() bool {
 	return o == OutcomeBlockDuplicate || o == OutcomeBlockConflict
+}
+
+// Converges reports whether the outcome means some other effort is working the same
+// territory or the same intent. These are the outcomes that open a coordination channel:
+// the point at which two efforts are known to each other and can still be pooled.
+//
+// AllowWithWarning is deliberately excluded. An advisory read/write overlap is routine and
+// opening a channel for each would bury the ones that matter; a project that wants them sets
+// `coordination.autoOpen: all`.
+func (o Outcome) Converges() bool {
+	switch o {
+	case OutcomeCoordinate, OutcomeBlockConflict, OutcomeBlockDuplicate,
+		OutcomeSuggestJoin, OutcomeSuggestSplit, OutcomeSuggestWait, OutcomeSuggestSupersede:
+		return true
+	}
+	return false
 }
 
 // EnforcementLevel enumerates DESIGN.md §11.5.

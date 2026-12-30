@@ -224,8 +224,12 @@ type preToolVerdict struct {
 // judgePreTool turns the control plane's answer into the hook's verdict.
 //
 // Holdings by the caller's own tasks are not conflicts: a person editing a file their own
-// claim reserved is the system working, not a collision. Everything else follows the
-// decision — a blocking outcome blocks, an advisory overlap warns.
+// claim reserved is the system working, not a collision.
+//
+// Under the default policy nothing here blocks. A contested file produces a warning that
+// names the coordination channel, because the useful instruction at the moment of the edit
+// is "go and read what the other one found", not "you may not". A project that has opted
+// one of the matrix cells back into block_conflict still gets a block.
 func judgePreTool(d coord.IntentDecision, self string) preToolVerdict {
 	var others []db.ScopeConflict
 	for _, c := range d.Conflicts {
@@ -255,6 +259,22 @@ func judgePreTool(d coord.IntentDecision, self string) preToolVerdict {
 				"with coord_start_work(attach_to: %q). Run conductor_check_conflicts to see the current holders.",
 			c.HolderOwner, c.ResourceKey, c.HolderTaskRef, c.HolderMode, c.HolderTaskRef)}
 	}
+	// A contested overlap: not refused, but the one moment where saying something is
+	// cheapest. Name the channel if there is one, because "coordinate on merge" is advice
+	// nobody can act on and "read C-3" is.
+	for _, c := range others {
+		if c.Outcome != domain.OutcomeCoordinate {
+			continue
+		}
+		where := ""
+		if ref := channelRefFor(d, c.ResourceKey); ref != "" {
+			where = fmt.Sprintf(" Read %s (coord_read_channel) for what they have already tried, "+
+				"and post what you are about to change.", ref)
+		}
+		return preToolVerdict{Warning: fmt.Sprintf(
+			"Conductor: %s is working %s for %s (%s). You are not blocked.%s",
+			c.HolderOwner, c.ResourceKey, c.HolderTaskRef, c.HolderMode, where)}
+	}
 	if len(others) > 0 {
 		c := others[0]
 		return preToolVerdict{Warning: fmt.Sprintf(
@@ -262,6 +282,21 @@ func judgePreTool(d coord.IntentDecision, self string) preToolVerdict {
 			c.ResourceKey, c.HolderTaskRef, c.HolderMode, c.HolderOwner)}
 	}
 	return preToolVerdict{}
+}
+
+// channelRefFor finds the channel covering a resource, so the warning can name it.
+func channelRefFor(d coord.IntentDecision, resource string) string {
+	for _, ch := range d.Channels {
+		for _, r := range ch.Resources {
+			if r == resource {
+				return ch.Ref
+			}
+		}
+	}
+	if len(d.Channels) == 1 {
+		return d.Channels[0].Ref
+	}
+	return ""
 }
 
 func hookPreTool(ctx context.Context, args []string) error {

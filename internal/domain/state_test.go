@@ -274,6 +274,7 @@ func TestEnumsMatchSchema(t *testing.T) {
 	check("outcome", "suggestion", string(OutcomeSuggestSupersede), asStrings([]Outcome{
 		OutcomeAllow, OutcomeAllowWithWarning, OutcomeBlockDuplicate, OutcomeBlockConflict,
 		OutcomeSuggestJoin, OutcomeSuggestSplit, OutcomeSuggestWait, OutcomeSuggestSupersede,
+		OutcomeCoordinate,
 	}))
 	check("agent role", "role", string(RoleImplementer), asStrings([]AgentRole{
 		RolePlanner, RoleImplementer, RoleVerifier, RoleCodeReviewer, RoleResearcher,

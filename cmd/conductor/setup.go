@@ -93,10 +93,18 @@ const managedEnd = "<!-- conductor:end -->"
 
 const managedBlock = managedBegin + `
 Before making code changes, obtain or attach to a Conductor task. Run
-` + "`conductor check --summary \"…\" --scope path:…`" + ` first — if someone already holds
-those files, it will tell you who and what to do about it. Read ` + "`.conductor/WORKFLOW.md`" + `
-and the active task card. Report scope expansion before editing outside the reserved paths.
-Do not publish chat transcripts or secrets as task metadata.
+` + "`conductor check --summary \"…\" --scope path:…`" + ` first — if someone else is already
+working those files, it will tell you who. Read ` + "`.conductor/WORKFLOW.md`" + ` and the
+active task card. Report scope expansion before editing outside the reserved paths.
+
+Conductor does not refuse you. When your work overlaps someone else's, both of you carry on
+and Conductor opens a coordination channel naming the two tasks. Before you edit a contested
+file, read the channel (` + "`conductor channel show CH-n`" + `, or the ` + "`coord_read_channel`" + ` tool)
+for what the other effort has already tried; post what you learn and what you are about to
+change (` + "`conductor channel post CH-n --kind finding \"…\"`" + `). That is what keeps two
+agents from solving the same problem twice.
+
+Do not publish chat transcripts or secrets as task metadata, or in a channel message.
 ` + managedEnd
 
 // ensureManagedBlock adds or refreshes the managed section without touching user content.
@@ -291,9 +299,12 @@ coordination:
   offlineGraceSeconds: 45
   startupTimeoutSeconds: 120
   stalledTurnTimeoutSeconds: 900
-  duplicatePolicy: block_exact_warn_similar
-  writeConflictPolicy: block
+  duplicatePolicy: coordinate      # coordinate | block_exact_warn_similar | allow
+  writeConflictPolicy: coordinate  # coordinate | block
   readWriteConflictPolicy: warn
+  # Which overlaps open a coordination channel between the converging tasks:
+  # off | overlap (contested territory and duplicates) | all (advisory warnings too).
+  autoOpenChannels: overlap
 
 execution:
   isolation: git-worktree
@@ -335,11 +346,15 @@ const scaffoldPolicies = `router:
     infra_paths: ["dir:.github/workflows"]
 
 conflict:
-  duplicate_exact: block_duplicate
+  duplicate_exact: coordinate
   duplicate_similar_threshold: 0.50
-  write_write: block_conflict
+  # Overlapping work is coordinated, not refused. Set a cell to block_conflict to restore a
+  # refusal where concurrent work is destructive rather than merely duplicated — a
+  # migration lane is the usual case, via protected_vs_write.
+  write_write: coordinate
   read_write: allow_with_warning
-  protected_any: block_conflict
+  protected_any: coordinate
+  protected_vs_write: coordinate
   enforcement_level: cooperative
 
 budget:

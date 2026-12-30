@@ -44,7 +44,9 @@ func toolDefinitions() []map[string]any {
 			"name": "conductor_check_conflicts",
 			"description": "Check whether anyone else is already doing this work or holds the files you are about to edit. " +
 				"Call this BEFORE editing anything. It changes nothing and returns an action: allow, allow_with_warning, " +
-				"suggest_join, block_duplicate, or block_conflict.",
+				"suggest_join, or coordinate. It does not refuse you — 'coordinate' means someone else is working the " +
+				"same ground and both of you are proceeding. When it returns channels, read them with " +
+				"coord_read_channel before you edit: that is where the other effort says what it has already tried.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -57,9 +59,46 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
+			"name": "coord_read_channel",
+			"description": "Read a coordination channel: the conversation between your task and another " +
+				"effort working the same files or the same intent. Call this when a check or " +
+				"coord_start_work returns channels, BEFORE editing the contested files — it is where the " +
+				"other side records what it already tried, what it ruled out, and where it is heading, " +
+				"which is the work you do not have to repeat. With no channel id, lists the open channels " +
+				"your current task belongs to.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"channel": map[string]any{"type": "string",
+						"description": "Channel ref such as CH-3, or its id. Omit to list your task's open channels."},
+				},
+			},
+		},
+		{
+			"name": "coord_post_channel",
+			"description": "Post into a coordination channel so the other effort is not repeating your work. " +
+				"Post a 'finding' as soon as you learn something that changes what the other side should do " +
+				"(an approach that failed, a root cause, a file that turned out to be irrelevant), and a " +
+				"'direction' when you decide what to change next. This is deliberate, shareable summary — " +
+				"never paste a transcript, a prompt, or model output; it is clamped to a summary's length.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"channel": map[string]any{"type": "string", "description": "Channel ref such as CH-3, or its id."},
+					"kind": map[string]any{"type": "string",
+						"enum":        []string{"note", "finding", "direction", "division", "handoff"},
+						"description": "finding = what you learned; direction = what you will do next; division = how you propose to split the work."},
+					"body": map[string]any{"type": "string", "description": "One or two sentences."},
+				},
+				"required": []string{"channel", "body"},
+			},
+		},
+		{
 			"name": "coord_start_work",
 			"description": "Declare intent, check for duplicates and conflicts, then create or attach to a task and acquire a lease. " +
-				"Returns a fencing epoch that must accompany later mutations. If blocked, returns who holds what and what to do about it.",
+				"Returns a fencing epoch that must accompany later mutations. Overlapping someone else's work does not " +
+				"stop this: you get the lease, the outcome reads 'coordinate', and the channels field names the " +
+				"conversations you were enrolled in. Read them with coord_read_channel before editing those files.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -302,6 +341,10 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 	switch name {
 	case "conductor_check_conflicts":
 		return s.checkConflicts(ctx, raw)
+	case "coord_read_channel":
+		return s.readChannel(ctx, raw)
+	case "coord_post_channel":
+		return s.postChannel(ctx, raw)
 	case "coord_start_work":
 		return s.startWork(ctx, raw)
 	case "coord_get_work":
@@ -377,6 +420,64 @@ func (s *Server) checkConflicts(ctx context.Context, raw json.RawMessage) (any, 
 	return jsonResult(decision), nil
 }
 
+// readChannel returns one coordination channel, or the open channels this session's task
+// belongs to when none is named.
+//
+// Listing by task rather than by project is deliberate: an agent asking "what am I party
+// to?" wants its own overlaps, and handing it every conversation in the project is how a
+// coordination surface becomes noise an agent learns to skip.
+func (s *Server) readChannel(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		Channel string `json:"channel"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+	}
+	if args.Channel != "" {
+		var ch domain.CoordinationChannel
+		if err := s.api.Get(ctx,
+			"/v1/projects/"+s.project+"/coordination/"+url.PathEscape(args.Channel), &ch); err != nil {
+			return nil, err
+		}
+		return jsonResult(ch), nil
+	}
+	if s.fence.TaskID == "" {
+		return nil, errors.New("no task in this session: name a channel, or call coord_start_work first")
+	}
+	var list struct {
+		Channels []domain.CoordinationChannel `json:"channels"`
+	}
+	if err := s.api.Get(ctx,
+		"/v1/projects/"+s.project+"/coordination?task="+url.QueryEscape(string(s.fence.TaskID)), &list); err != nil {
+		return nil, err
+	}
+	return jsonResult(list), nil
+}
+
+func (s *Server) postChannel(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		Channel string `json:"channel"`
+		Kind    string `json:"kind"`
+		Body    string `json:"body"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, err
+	}
+	if args.Channel == "" {
+		return nil, errors.New("channel is required")
+	}
+	var msg domain.CoordinationMessage
+	if err := s.api.Post(ctx,
+		"/v1/projects/"+s.project+"/coordination/"+url.PathEscape(args.Channel)+"/messages",
+		map[string]any{"kind": args.Kind, "body": args.Body, "task_id": s.fence.TaskID},
+		&msg); err != nil {
+		return nil, err
+	}
+	return jsonResult(msg), nil
+}
+
 func (s *Server) startWork(ctx context.Context, raw json.RawMessage) (any, error) {
 	var args struct {
 		Summary     string            `json:"summary"`
@@ -416,7 +517,11 @@ func (s *Server) startWork(ctx context.Context, raw json.RawMessage) (any, error
 	if err != nil {
 		return nil, err
 	}
-	if result.Outcome != domain.OutcomeAllow {
+	// Adopt the fence whenever work was actually claimed, which is what a lease id means —
+	// not when the outcome happens to be a bare "allow". Starting work that overlaps
+	// someone else's now succeeds and reports "coordinate", and testing the outcome instead
+	// of the claim would silently leave that session unfenced.
+	if result.LeaseID == "" {
 		return jsonResult(result), nil
 	}
 

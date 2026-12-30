@@ -250,7 +250,11 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) *rpcResponse {
 			"serverInfo": map[string]any{"name": "conductor", "version": Version},
 			"instructions": "Conductor coordinates humans and coding agents on one repository. " +
 				"Call conductor_check_conflicts before you edit anything. Claim work with " +
-				"coord_start_work. Your prompts and output are never shared with the team.",
+				"coord_start_work. Conductor does not refuse you: when someone else is working the " +
+				"same files, you are enrolled in a coordination channel instead. Read it with " +
+				"coord_read_channel before editing those files, and post what you find with " +
+				"coord_post_channel, so the two of you do not solve the same problem twice. " +
+				"Your prompts and output are never shared with the team.",
 		})
 
 	case "notifications/initialized", "initialized", "notifications/cancelled":

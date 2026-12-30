@@ -61,6 +61,19 @@ type ProjectConfig struct {
 	DuplicatePolicy    string  `json:"duplicate_policy"`
 	WriteConflict      Outcome `json:"write_conflict_policy"`
 	ReadWriteConflict  Outcome `json:"read_write_conflict_policy"`
+	// ProtectedConflict governs a protected_exclusive reservation meeting a write, and two
+	// protected reservations meeting each other. It is the one cell most projects should
+	// consider setting to block_conflict: a migration lane or a generated schema is unsafe
+	// to work concurrently, not merely wasteful, and a channel does not make it safe.
+	ProtectedConflict Outcome `json:"protected_conflict_policy"`
+	// ProtectedVsRead governs protected meeting a read or a review.
+	ProtectedVsRead Outcome `json:"protected_vs_read_policy"`
+	// SpeculativeConflict governs a speculative write meeting a real one.
+	SpeculativeConflict Outcome `json:"speculative_conflict_policy"`
+
+	// CoordinationAutoOpen decides which overlaps open a channel: "off", "overlap" (the
+	// default — converging outcomes only), or "all" (advisory warnings too).
+	CoordinationAutoOpen string `json:"coordination_auto_open"`
 
 	MaxConcurrentAttempts int `json:"max_concurrent_attempts"`
 	MaxPerPrincipal       int `json:"max_per_principal"`
@@ -96,17 +109,27 @@ type ProjectConfig struct {
 // policy, not a constant, and can be overridden per project.
 func DefaultProjectConfig() ProjectConfig {
 	return ProjectConfig{
-		DefaultVisibility:      VisibilityTeamSummary,
-		ClaimMode:              EnforceCooperative,
-		LeaseTTL:               Duration(90 * time.Second),
-		HeartbeatInterval:      Duration(20 * time.Second),
-		OfflineGrace:           Duration(45 * time.Second),
-		StartupTimeout:         Duration(120 * time.Second),
-		StalledTurnTimeout:     Duration(900 * time.Second),
-		DuplicateThreshold:     0.60,
-		DuplicatePolicy:        "block_exact_warn_similar",
-		WriteConflict:          OutcomeBlockConflict,
+		DefaultVisibility:  VisibilityTeamSummary,
+		ClaimMode:          EnforceCooperative,
+		LeaseTTL:           Duration(90 * time.Second),
+		HeartbeatInterval:  Duration(20 * time.Second),
+		OfflineGrace:       Duration(45 * time.Second),
+		StartupTimeout:     Duration(120 * time.Second),
+		StalledTurnTimeout: Duration(900 * time.Second),
+		DuplicateThreshold: 0.60,
+		// Coordinate rather than refuse. Detection is unchanged and still runs on every
+		// check; what changed is what Conductor does with it. A refused agent does not stop
+		// — it edits anyway, or rephrases until the check passes — so the refusal bought no
+		// safety and cost the one moment both efforts were reachable. A project with
+		// resources that are genuinely unsafe to share sets the cell back to block_conflict
+		// in .conductor/policies.yaml.
+		DuplicatePolicy:        "coordinate",
+		WriteConflict:          OutcomeCoordinate,
 		ReadWriteConflict:      OutcomeAllowWithWarning,
+		ProtectedConflict:      OutcomeCoordinate,
+		ProtectedVsRead:        OutcomeCoordinate,
+		SpeculativeConflict:    OutcomeAllowWithWarning,
+		CoordinationAutoOpen:   CoordinationAutoOpenOverlap,
 		MaxConcurrentAttempts:  4,
 		MaxPerPrincipal:        2,
 		MaxAttempts:            4,
@@ -716,6 +739,141 @@ type Intent struct {
 	Outcome       Outcome        `json:"outcome"`
 	CreatedAt     time.Time      `json:"created_at"`
 	ExpiresAt     time.Time      `json:"expires_at"`
+}
+
+// CoordinationChannel is the place two or more converging efforts talk to each other
+// (DESIGN.md §11.7). Conductor opens one automatically the moment the conflict engine sees
+// two tasks heading for the same territory or the same intent, and both sides keep working.
+//
+// What it is for is the thing a refusal never delivered: the second agent learns what the
+// first has already tried, what it has ruled out, and where it is heading, so the overlap is
+// spent once instead of twice. A block produced none of that — it produced a workaround.
+//
+// It holds posted messages only. Conductor's privacy rule is unchanged here: nothing in a
+// channel is derived from a prompt, a transcript, or model output. An agent or a person
+// writes a message deliberately, the same way they write a task summary, and it is clamped
+// to a summary's length before it is stored.
+type CoordinationChannel struct {
+	ID        ID `json:"id"`
+	ProjectID ID `json:"project_id"`
+	// Ref is the short human handle, "C-12", unique per project.
+	Ref string `json:"ref"`
+	// Topic names what the two efforts collided over: a resource key for a territory
+	// overlap, or "similar intent" for a duplicate. It is never a summary of either task.
+	Topic string `json:"topic"`
+	// Reason is the outcome that opened the channel.
+	Reason Outcome `json:"reason"`
+	// OverlapKey is the deterministic identity of the overlap: reopening the same check does
+	// not open a second channel, and a third task meeting the same territory joins this one.
+	OverlapKey string `json:"-"`
+	// Resources are the contested resource keys, for a territory overlap.
+	Resources []string `json:"resources,omitempty"`
+	// Visibility is the narrowest of the member tasks' visibilities: a channel can never be
+	// a side door onto a private task's title.
+	Visibility Visibility            `json:"visibility"`
+	State      CoordinationState     `json:"state"`
+	Members    []CoordinationMember  `json:"members,omitempty"`
+	Messages   []CoordinationMessage `json:"messages,omitempty"`
+	OpenedAt   time.Time             `json:"opened_at"`
+	UpdatedAt  time.Time             `json:"updated_at"`
+	ClosedAt   *time.Time            `json:"closed_at,omitempty"`
+	CloseNote  string                `json:"close_note,omitempty"`
+}
+
+// CoordinationAutoOpen values for ProjectConfig.CoordinationAutoOpen.
+const (
+	// CoordinationAutoOpenOff never opens a channel automatically; `conductor channel open`
+	// still does.
+	CoordinationAutoOpenOff = "off"
+	// CoordinationAutoOpenOverlap opens one for every converging outcome (Outcome.Converges).
+	CoordinationAutoOpenOverlap = "overlap"
+	// CoordinationAutoOpenAll additionally opens one for advisory read/write warnings.
+	CoordinationAutoOpenAll = "all"
+)
+
+// CoordinationState is the lifecycle of a channel.
+type CoordinationState string
+
+const (
+	// CoordinationOpen is a live overlap: at least two member tasks are still unfinished.
+	CoordinationOpen CoordinationState = "open"
+	// CoordinationSettled means the members agreed how to divide the work; it stays
+	// readable, and a later overlap on the same territory reopens it.
+	CoordinationSettled CoordinationState = "settled"
+	// CoordinationClosed means the overlap is gone — all but one member task finished.
+	CoordinationClosed CoordinationState = "closed"
+)
+
+// CoordinationMember is one task in a channel.
+type CoordinationMember struct {
+	ChannelID ID     `json:"channel_id"`
+	TaskID    ID     `json:"task_id"`
+	TaskRef   string `json:"task_ref"`
+	// Title is empty when the viewer may not see a private member task's title.
+	Title       string `json:"title,omitempty"`
+	PrincipalID ID     `json:"principal_id"`
+	Handle      string `json:"handle"`
+	// Role distinguishes the task that was already holding the territory from the one that
+	// arrived second, which is what tells a reader whose findings are likely to exist yet.
+	Role     CoordinationRole `json:"role"`
+	JoinedAt time.Time        `json:"joined_at"`
+	LeftAt   *time.Time       `json:"left_at,omitempty"`
+}
+
+// CoordinationRole says how a task came to be in the channel.
+type CoordinationRole string
+
+const (
+	// RoleHolder was already working the territory when the channel opened.
+	RoleHolder CoordinationRole = "holder"
+	// RoleArriving ran the check that found the overlap.
+	RoleArriving CoordinationRole = "arriving"
+)
+
+// CoordinationMessage is one deliberately posted note in a channel.
+type CoordinationMessage struct {
+	ID          ID                      `json:"id"`
+	ChannelID   ID                      `json:"channel_id"`
+	ProjectID   ID                      `json:"project_id"`
+	PrincipalID ID                      `json:"principal_id"`
+	Handle      string                  `json:"handle"`
+	TaskID      ID                      `json:"task_id,omitempty"`
+	TaskRef     string                  `json:"task_ref,omitempty"`
+	Kind        CoordinationMessageKind `json:"kind"`
+	Body        string                  `json:"body"`
+	// System marks a message Conductor wrote itself (the opening note naming the overlap),
+	// so a reader can tell it from something a teammate chose to say.
+	System    bool      `json:"system"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CoordinationMessageKind is the shape of a post. The kinds exist so a reader scanning a
+// channel can find the one thing worth having — what the other side already learned —
+// without reading everything.
+type CoordinationMessageKind string
+
+const (
+	// KindNote is anything that is not one of the others.
+	KindNote CoordinationMessageKind = "note"
+	// KindFinding is a result: what was tried and what it showed. This is the kind that
+	// stops the second effort from repeating the first.
+	KindFinding CoordinationMessageKind = "finding"
+	// KindDirection is where this effort is heading next, so the other side can steer clear
+	// or pick up something adjacent.
+	KindDirection CoordinationMessageKind = "direction"
+	// KindDivision is a proposed or agreed split of the territory.
+	KindDivision CoordinationMessageKind = "division"
+	// KindHandoff gives the work, and the territory, to another member.
+	KindHandoff CoordinationMessageKind = "handoff"
+)
+
+// ValidMessageKind reports whether k is a kind the API accepts.
+func ValidMessageKind(k CoordinationMessageKind) bool {
+	switch k {
+	case KindNote, KindFinding, KindDirection, KindDivision, KindHandoff:
+		return true
+	}
+	return false
 }
 
 // ScopeRequest is a requested reservation before it is granted.

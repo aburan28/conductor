@@ -17,9 +17,12 @@ coordination:
   offlineGraceSeconds: 45
   startupTimeoutSeconds: 120
   stalledTurnTimeoutSeconds: 900
-  duplicatePolicy: block_exact_warn_similar
-  writeConflictPolicy: block
+  duplicatePolicy: coordinate      # coordinate | block_exact_warn_similar | allow
+  writeConflictPolicy: coordinate  # coordinate | block
   readWriteConflictPolicy: warn
+  # Which overlaps open a coordination channel between the converging tasks:
+  # off | overlap (contested territory and duplicates) | all (advisory warnings too).
+  autoOpenChannels: overlap
 
 execution:
   isolation: git-worktree

@@ -3,7 +3,9 @@ import { defineView } from '../lib/view.js';
 import { card, empty } from '../components/ui.js';
 import { fmtTime } from '../lib/format.js';
 
-const TYPE_KIND = t => /suggest_join/.test(t) ? 'warn' : /stalled|exhausted|expired|failed|block|conflict/.test(t) ? 'danger' : /downshift|released|reclaimed|warn|declined/.test(t) ? 'warn' : /claimed|done|succeeded|granted|shared|unblocked|accepted/.test(t) ? 'accent' : '';
+// coordination.* and conflict.coordinating are overlaps being handled, not failures, so
+// they read as warnings rather than joining the danger bucket that "conflict" would match.
+const TYPE_KIND = t => /suggest_join|coordinating|^coordination\./.test(t) ? 'warn' : /stalled|exhausted|expired|failed|block|conflict/.test(t) ? 'danger' :/downshift|released|reclaimed|warn|declined/.test(t) ? 'warn' : /claimed|done|succeeded|granted|shared|unblocked|accepted/.test(t) ? 'accent' : '';
 
 export function eventLine(e, { fresh = false } = {}) {
   const payload = e.payload || {};

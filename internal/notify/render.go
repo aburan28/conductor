@@ -155,12 +155,43 @@ func summarize(typ, subject string, d map[string]any) string {
 			s += " (" + strings.Join(res, ", ") + ")"
 		}
 		return s + ". They are told when it is released."
+	case "conflict.coordinating":
+		s := "Someone"
+		if who := str(d, "principal"); who != "" {
+			s = "@" + who
+		}
+		s += " is working the same territory as " + task
+		if res := strList(d, "resources"); len(res) > 0 {
+			s += " (" + strings.Join(res, ", ") + ")"
+		}
+		return s + ". Both are proceeding; a coordination channel is open between them."
 	case "conflict.suggest_join":
 		s := "Someone"
 		if who := str(d, "principal"); who != "" {
 			s = "@" + who
 		}
 		return s + " is starting work that looks like " + task + "; joining it may beat duplicating it."
+	case "coordination.opened":
+		s := "Coordination channel " + orDash(str(d, "channel_ref")) + " opened"
+		if refs := strList(d, "task_refs"); len(refs) > 0 {
+			s += " between " + strings.Join(refs, " and ")
+		}
+		if topic := str(d, "topic"); topic != "" {
+			s += " over " + topic
+		}
+		return s + ". Nobody is blocked; share what you have already tried."
+	case "coordination.posted":
+		s := "Someone"
+		if who := str(d, "principal"); who != "" {
+			s = "@" + who
+		}
+		return s + " posted in " + orDash(str(d, "channel_ref")) + "."
+	case "coordination.settled":
+		return "Coordination channel " + orDash(str(d, "channel_ref")) +
+			" is settled: its members agreed how to divide the work."
+	case "coordination.closed":
+		return "Coordination channel " + orDash(str(d, "channel_ref")) +
+			" closed; the overlap is over."
 	case "conflict.detected":
 		s := "Conflict detected"
 		if other := str(d, "with_task_ref"); other != "" && subject != "" {

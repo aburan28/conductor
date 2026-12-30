@@ -53,8 +53,11 @@ func TestLoadRepositoryPolicy(t *testing.T) {
 			cfg.HeartbeatInterval, cfg.LeaseTTL)
 	}
 
-	if cfg.WriteConflict != domain.OutcomeBlockConflict {
-		t.Errorf("write/write conflict policy = %s, want block_conflict", cfg.WriteConflict)
+	// This repository coordinates overlapping writes rather than refusing them, which is
+	// the shipped default. What matters is that the file is read at all, and that the value
+	// is one the matrix understands.
+	if cfg.WriteConflict != domain.OutcomeCoordinate {
+		t.Errorf("write/write conflict policy = %s, want coordinate", cfg.WriteConflict)
 	}
 	if cfg.DuplicateThreshold <= 0 || cfg.DuplicateThreshold >= 1 {
 		t.Errorf("duplicate threshold %.2f is not a usable fraction", cfg.DuplicateThreshold)
@@ -66,10 +69,41 @@ func TestLoadRepositoryPolicy(t *testing.T) {
 		t.Error("the repository declares no protected scopes; migrations would not be serialized")
 	}
 
-	// The matrix policy derived from the file must still refuse a protected/write collision.
+	// The matrix policy derived from the file carries the file's values through, and no
+	// cell it produces may refuse while the repository ships the coordinating defaults.
 	policy := bundle.ScopePolicy()
+	if policy.WriteWrite != domain.OutcomeCoordinate {
+		t.Errorf("derived scope policy write/write = %s, want coordinate", policy.WriteWrite)
+	}
+	if policy.ProtectedVsWrite != domain.OutcomeCoordinate {
+		t.Errorf("derived scope policy protected/write = %s, want coordinate", policy.ProtectedVsWrite)
+	}
+}
+
+// A project that opts back into refusal must get it: the knobs in policies.yaml are the
+// only thing standing between "we coordinate overlaps" and "we cannot express a lane that
+// must not be shared".
+func TestConflictCellsCanOptBackIntoBlocking(t *testing.T) {
+	var b Bundle
+	b.Policies.Conflict.WriteWrite = string(domain.OutcomeBlockConflict)
+	b.Policies.Conflict.ProtectedVsWrite = string(domain.OutcomeBlockConflict)
+
+	policy := b.ScopePolicy()
 	if policy.WriteWrite != domain.OutcomeBlockConflict {
-		t.Errorf("derived scope policy write/write = %s, want block_conflict", policy.WriteWrite)
+		t.Errorf("write_write = %s, want block_conflict", policy.WriteWrite)
+	}
+	if policy.ProtectedVsWrite != domain.OutcomeBlockConflict {
+		t.Errorf("protected_vs_write = %s, want block_conflict", policy.ProtectedVsWrite)
+	}
+
+	cfg := b.ProjectConfig()
+	if cfg.ProtectedConflict != domain.OutcomeBlockConflict {
+		t.Errorf("stored protected conflict policy = %s, want block_conflict", cfg.ProtectedConflict)
+	}
+	// And the stored config must survive the round trip back into a matrix policy, which is
+	// the path the server actually takes: it reads policy from the database, not the file.
+	if got := ScopePolicyFrom(cfg); got.ProtectedVsWrite != domain.OutcomeBlockConflict {
+		t.Errorf("round-tripped protected_vs_write = %s, want block_conflict", got.ProtectedVsWrite)
 	}
 }
 

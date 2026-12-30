@@ -16,15 +16,26 @@ type Policy struct {
 	// SpeculativeVsWrite governs the "warn or block" cells between a speculative write and
 	// a real write.
 	SpeculativeVsWrite domain.Outcome
+	// ProtectedVsWrite governs protected_exclusive meeting a write, and two protected
+	// reservations meeting each other. It used to be a compiled-in block; it is a knob now
+	// so that the matrix has no verdict a project cannot set, and so the one cell where
+	// refusing is still defensible — a migration lane, a generated schema — is named and
+	// findable rather than buried in an `if`.
+	ProtectedVsWrite domain.Outcome
 }
 
 // DefaultPolicy matches .conductor/policies.yaml defaults and DESIGN.md §20.2.
+//
+// Every cell that used to read "block" now reads "coordinate": the overlap is detected
+// exactly as before and both sides proceed, with a coordination channel opened between
+// them. See domain.OutcomeCoordinate for why refusing was the wrong lever.
 func DefaultPolicy() Policy {
 	return Policy{
-		WriteWrite:          domain.OutcomeBlockConflict,
+		WriteWrite:          domain.OutcomeCoordinate,
 		ReadWrite:           domain.OutcomeAllowWithWarning,
-		ProtectedVsNonWrite: domain.OutcomeBlockConflict,
+		ProtectedVsNonWrite: domain.OutcomeCoordinate,
 		SpeculativeVsWrite:  domain.OutcomeAllowWithWarning,
+		ProtectedVsWrite:    domain.OutcomeCoordinate,
 	}
 }
 
@@ -50,10 +61,10 @@ func Decide(existing, requested Holder, p Policy) domain.Outcome {
 			other = existing.Mode
 		}
 		if other == domain.ModeProtectedExclusive {
-			return domain.OutcomeBlockConflict
+			return p.ProtectedVsWrite
 		}
 		if other.Writes() {
-			return domain.OutcomeBlockConflict
+			return p.ProtectedVsWrite
 		}
 		// read_shared or review_shared against a protected resource: "block by policy".
 		return p.ProtectedVsNonWrite
@@ -108,6 +119,9 @@ func (p Policy) withDefaults() Policy {
 	if p.SpeculativeVsWrite == "" {
 		p.SpeculativeVsWrite = d.SpeculativeVsWrite
 	}
+	if p.ProtectedVsWrite == "" {
+		p.ProtectedVsWrite = d.ProtectedVsWrite
+	}
 	return p
 }
 
@@ -121,7 +135,10 @@ func SeverityFor(outcome domain.Outcome, existing, requested domain.ReservationM
 		return domain.SeverityLow
 	case domain.OutcomeBlockDuplicate:
 		return domain.SeverityMedium
-	case domain.OutcomeBlockConflict:
+	case domain.OutcomeBlockConflict, domain.OutcomeCoordinate:
+		// Coordinate carries the same severity block_conflict did. Not refusing an overlap
+		// does not make it a smaller overlap: the conflict radar ranks by severity, and
+		// demoting these to medium would bury exactly the collisions worth looking at.
 		if existing == domain.ModeProtectedExclusive || requested == domain.ModeProtectedExclusive {
 			return domain.SeverityCritical
 		}
@@ -146,7 +163,10 @@ func ConflictKindFor(existing, requested domain.ReservationMode) domain.Conflict
 // sharedRatio is the fraction of the requester's resources that collide, which is what
 // distinguishes "you are doing the same work" from "you clipped the edge of my directory".
 func Suggestion(outcome domain.Outcome, sharedRatio float64, dependencyDirection int) domain.Outcome {
-	if !outcome.Blocks() {
+	// Coordinate is refined here too. The advice is the same advice it always was — join,
+	// split, or serialize — and it is worth more now than it was as the sweetener on a
+	// refusal, because the reader can act on it while still working.
+	if !outcome.Blocks() && outcome != domain.OutcomeCoordinate {
 		return outcome
 	}
 	switch {

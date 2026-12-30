@@ -29,23 +29,31 @@ func (s *Service) announceIntent(ctx context.Context, c Caller, project domain.P
 	}
 	var out []db.ConflictAnnouncement
 	switch decision.Outcome {
-	case domain.OutcomeBlockConflict:
+	case domain.OutcomeBlockConflict, domain.OutcomeCoordinate:
+		// conflict.coordinating and conflict.blocked carry the same payload and differ in
+		// what happened to the requester: coordinating means both sides are working and a
+		// channel is open, blocked means this project's policy refused the second writer.
+		alert := db.ConflictAlertCoordinating
+		if decision.Outcome == domain.OutcomeBlockConflict {
+			alert = db.ConflictAlertBlocked
+		}
 		byTask := map[domain.ID]int{}
 		for _, cf := range decision.Conflicts {
-			// Only someone else's territory: a principal blocked by their own other task
-			// already knows.
-			if !cf.Outcome.Blocks() || cf.HolderTaskID == "" || cf.HolderOwner == c.Principal.Handle {
+			// Only someone else's territory: a principal who collides with their own other
+			// task already knows.
+			contested := cf.Outcome.Blocks() || cf.Outcome == domain.OutcomeCoordinate
+			if !contested || cf.HolderTaskID == "" || cf.HolderOwner == c.Principal.Handle {
 				continue
 			}
 			i, seen := byTask[cf.HolderTaskID]
 			if !seen {
 				out = append(out, db.ConflictAnnouncement{
 					OrganizationID: project.OrganizationID, ProjectID: project.ID,
-					Requester: c.Principal.ID, TaskID: cf.HolderTaskID, Outcome: db.ConflictAlertBlocked,
+					Requester: c.Principal.ID, TaskID: cf.HolderTaskID, Outcome: alert,
 					Payload: map[string]any{
 						"task_id": cf.HolderTaskID, "task_ref": cf.HolderTaskRef,
 						"principal": c.Principal.Handle, "principal_id": c.Principal.ID,
-						"outcome": string(domain.OutcomeBlockConflict), "kind": string(cf.Kind),
+						"outcome": string(decision.Outcome), "kind": string(cf.Kind),
 						"severity": string(cf.Severity), "resources": []string{},
 					},
 				})

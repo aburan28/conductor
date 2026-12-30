@@ -26,6 +26,10 @@ const (
 	ConflictAlertBlocked     = "blocked"
 	ConflictAlertSuggestJoin = "suggest_join"
 	ConflictAlertDetected    = "detected"
+	// ConflictAlertCoordinating is the default announcement now that an overlap no longer
+	// refuses anyone: two efforts met on the same territory, both are proceeding, and a
+	// coordination channel is open between them.
+	ConflictAlertCoordinating = "coordinating"
 )
 
 // ConflictAnnouncement is a request refused, or redirected, by another task.
@@ -57,7 +61,7 @@ func (s *Store) AnnounceConflict(ctx context.Context, a ConflictAnnouncement, wi
 		// also keeps the table to what is inside the window.
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM conflict_alerts
-			 WHERE project_id = $1::uuid AND outcome IN ('blocked', 'suggest_join')
+			 WHERE project_id = $1::uuid AND outcome IN ('blocked', 'suggest_join', 'coordinating')
 			   AND announced_at < now() - make_interval(secs => $2)`,
 			a.ProjectID, window.Seconds()); err != nil {
 			return err
