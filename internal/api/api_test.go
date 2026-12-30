@@ -353,7 +353,9 @@ func TestEventStreamCarriesNoPromptFields(t *testing.T) {
 // Coordination semantics over HTTP
 // ---------------------------------------------------------------------------
 
-func TestScopeConflictIsA409WithTheHolder(t *testing.T) {
+// A contested scope answers 200 with the holder named, not 409: the caller is free to
+// proceed and needs to know who else is there.
+func TestScopeConflictNamesTheHolder(t *testing.T) {
 	h := newHarness(t)
 
 	code, body := h.do(h.aliceTok, http.MethodPost, h.projectPath("/work/start"), map[string]any{
@@ -376,17 +378,17 @@ func TestScopeConflictIsA409WithTheHolder(t *testing.T) {
 	if err := json.Unmarshal(body, &decision); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if !decision.Outcome.Blocks() {
-		t.Errorf("outcome = %s, want a blocking outcome", decision.Outcome)
+	if decision.Outcome != domain.OutcomeCoordinate {
+		t.Errorf("outcome = %s, want coordinate", decision.Outcome)
 	}
 	if len(decision.Conflicts) == 0 {
-		t.Fatal("blocked without naming a conflict")
+		t.Fatal("a contested scope was reported without naming a conflict")
 	}
 	if decision.Conflicts[0].HolderOwner != "alice" {
 		t.Errorf("conflict holder = %q, want alice", decision.Conflicts[0].HolderOwner)
 	}
 	if decision.Advice == "" {
-		t.Error("a blocked check should say what to do about it")
+		t.Error("a contested check should say what to do about it")
 	}
 }
 

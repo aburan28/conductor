@@ -23,7 +23,12 @@ type EventType struct {
 // involved acts on.
 var Catalog = []EventType{
 	{"conflict.blocked", "someone was refused territory another task holds"},
+	{"conflict.coordinating", "two tasks met on the same territory and are both proceeding"},
 	{"conflict.suggest_join", "someone started work that looks like a task already in flight"},
+	{"coordination.opened", "a coordination channel opened between two converging efforts"},
+	{"coordination.posted", "someone posted a finding or a direction in a coordination channel"},
+	{"coordination.settled", "a coordination channel's members agreed how to divide the work"},
+	{"coordination.closed", "a coordination channel closed: the overlap is over"},
 	{"conflict.detected", "the conflict graph found two tasks colliding (medium severity and up)"},
 	{"task.status_changed", "a task moved to another status (narrow with :done, :failed, :blocked_conflict, …)"},
 	{"scope.released", "territory someone was blocked on is free again"},
@@ -58,8 +63,13 @@ var Catalog = []EventType{
 // and money or quota running out.
 var DefaultEvents = []string{
 	"conflict.blocked",
+	"conflict.coordinating",
 	"conflict.suggest_join",
 	"conflict.detected",
+	// The channel opening is the actionable moment: it names both efforts while they are
+	// both still cheap to redirect. Individual posts are not a default — a team that wants
+	// the running conversation in Slack subscribes to coordination.posted explicitly.
+	"coordination.opened",
 	"task.status_changed:blocked_conflict",
 	"scope.released",
 	"attempt.stalled",

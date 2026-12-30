@@ -317,6 +317,10 @@ type IntentDecision struct {
 	// Advice is human-readable guidance matching the outcome, so a CLI or agent can present
 	// something actionable without reimplementing the policy.
 	Advice string `json:"advice,omitempty"`
+	// Channels are the coordination channels covering this overlap. On a check they are the
+	// conversations already happening about the contested territory; on start-work they are
+	// the ones this task was just enrolled in. Messages are omitted — read the channel.
+	Channels []domain.CoordinationChannel `json:"channels,omitempty"`
 }
 
 // CheckIntent evaluates duplicates and scope conflicts without changing any task, lease, or
@@ -335,19 +339,29 @@ func (s *Service) CheckIntent(ctx context.Context, c Caller, req IntentRequest) 
 	}
 	if project, err := s.Store.GetProject(ctx, req.ProjectID); err == nil {
 		s.announceIntent(ctx, c, project, decision)
+		if decision.Outcome.Converges() {
+			// A check has no task of its own yet, so it cannot join a channel. It can point
+			// at the conversation already happening about this territory, which is the half
+			// that prevents the duplicated work. The caller joins when it starts work.
+			decision.Channels = s.channelsOnResources(ctx, c, req.ProjectID, decision.Conflicts)
+		}
 	}
-	if decision.Outcome == domain.OutcomeBlockConflict {
-		if err := s.noteWaiter(ctx, c, req, domain.ID(req.ExcludeTask)); err != nil {
+	if decision.Outcome == domain.OutcomeBlockConflict || decision.Outcome == domain.OutcomeCoordinate {
+		if err := s.noteWaiter(ctx, c, req, domain.ID(req.ExcludeTask), decision.Outcome); err != nil {
 			return decision, err
 		}
 	}
 	return decision, nil
 }
 
-// noteWaiter records that the caller was refused territory, for notifyWaiters. It stores the
+// noteWaiter records that the caller contested territory, for notifyWaiters. It stores the
 // scopes asked for and nothing of the summary: the waiter is identified by who they are and
 // what they wanted to touch, which the conflict they just received already put on record.
-func (s *Service) noteWaiter(ctx context.Context, c Caller, req IntentRequest, taskID domain.ID) error {
+//
+// It runs for a coordinated overlap as well as a refused one. Someone sharing a file still
+// wants to hear when the other side lets go of it — arguably more, since they are mid-edit
+// rather than parked.
+func (s *Service) noteWaiter(ctx context.Context, c Caller, req IntentRequest, taskID domain.ID, outcome domain.Outcome) error {
 	if len(req.Scopes) == 0 {
 		return nil
 	}
@@ -361,7 +375,7 @@ func (s *Service) noteWaiter(ctx context.Context, c Caller, req IntentRequest, t
 		Fingerprint: "waiting",
 		MinHash:     []int64{},
 		Scopes:      req.Scopes,
-		Outcome:     domain.OutcomeBlockConflict,
+		Outcome:     outcome,
 	}, 15*time.Minute)
 	return err
 }
@@ -425,10 +439,18 @@ func decide(duplicates []db.DuplicateCandidate, conflicts []db.ScopeConflict, cf
 					" (owner " + dup.Owner + "). Attach to it rather than starting a second copy."
 				return d
 			}
-			d.Outcome = domain.OutcomeBlockDuplicate
+			if cfg.DuplicatePolicy == "block_exact_warn_similar" {
+				d.Outcome = domain.OutcomeBlockDuplicate
+				d.Reason = "identical intent already tracked as " + dup.TaskRef
+				d.Advice = dup.TaskRef + " (owner " + dup.Owner +
+					") is already this exact work. Attach to it, review it, or file a dependent task."
+				return d
+			}
+			d.Outcome = domain.OutcomeCoordinate
 			d.Reason = "identical intent already tracked as " + dup.TaskRef
 			d.Advice = dup.TaskRef + " (owner " + dup.Owner +
-				") is already this exact work. Attach to it, review it, or file a dependent task."
+				") is already this exact work. Attaching to it is still the cheapest move; " +
+				"if you go ahead anyway, say so in the channel so you are not both writing the same patch."
 			return d
 		}
 	}
@@ -440,17 +462,16 @@ func decide(duplicates []db.DuplicateCandidate, conflicts []db.ScopeConflict, cf
 			") looks like the same work. Join it, or narrow your scope so the two do not overlap."
 	}
 
-	if db.Blocking(conflicts) {
-		d.Outcome = domain.OutcomeBlockConflict
-		blocker := conflicts[0]
-		for _, c := range conflicts {
-			if c.Outcome.Blocks() {
-				blocker = c
-				break
-			}
+	// A contested scope. Under the default policy the matrix returns coordinate rather than
+	// block_conflict, so this is no longer a refusal — it is the moment both efforts become
+	// visible to each other, and the advice says how to spend it.
+	if contested := firstContested(conflicts); contested != nil {
+		d.Outcome = contested.Outcome
+		if d.Outcome == domain.OutcomeBlockDuplicate {
+			d.Outcome = domain.OutcomeBlockConflict
 		}
-		d.Reason = "scope conflict on " + blocker.ResourceKey
-		d.Advice = ConflictAdvice(blocker)
+		d.Reason = "scope overlap on " + contested.ResourceKey
+		d.Advice = ConflictAdvice(*contested)
 		return d
 	}
 
@@ -464,13 +485,32 @@ func decide(duplicates []db.DuplicateCandidate, conflicts []db.ScopeConflict, cf
 	return d
 }
 
-// ConflictAdvice explains one blocking conflict in a sentence a person or agent can act on.
+// firstContested returns the conflict that decides the outcome: the first one that is
+// neither a plain allow nor a mere advisory warning.
+//
+// It replaces a scan for `Outcome.Blocks()`. Under the default policy nothing blocks any
+// more, but a contested write is still a contested write and still the thing the caller
+// needs told about, so the selection is by "this overlap is contested" rather than by "this
+// overlap stops you".
+func firstContested(conflicts []db.ScopeConflict) *db.ScopeConflict {
+	for i := range conflicts {
+		if conflicts[i].Outcome.Blocks() || conflicts[i].Outcome == domain.OutcomeCoordinate {
+			return &conflicts[i]
+		}
+	}
+	return nil
+}
+
+// ConflictAdvice explains one contested overlap in a sentence a person or agent can act on.
 //
 // Two holders look the same in the reservation table and mean different things. One is
-// editing the files right now: wait, split, or join. The other has finished and is waiting
-// for a merge: the files' new contents sit in an unmerged pull request, and the useful moves
-// are to wait for the merge, build on that branch, or go and review it. Saying "wait" in both
-// cases sent people to ping a teammate who was not doing anything.
+// editing the files right now: split, join, or pool what you have each found. The other has
+// finished and is waiting for a merge: the files' new contents sit in an unmerged pull
+// request, and the useful moves are to build on that branch or go and review it. Saying
+// "wait" in both cases sent people to ping a teammate who was not doing anything.
+//
+// Under the default policy none of this is a refusal; the caller is already free to edit.
+// The advice is therefore phrased as what is cheapest, not what is permitted.
 func ConflictAdvice(c db.ScopeConflict) string {
 	if c.PendingMerge() {
 		where := "an unmerged branch"
@@ -479,13 +519,20 @@ func ConflictAdvice(c db.ScopeConflict) string {
 		}
 		return c.HolderOwner + "'s " + c.HolderTaskRef + " changed " + c.ResourceKey +
 			" and is waiting to merge (" + string(c.HolderStatus) + "); the new contents are in " +
-			where + ". The files stay reserved until it merges or the task is marked done " +
-			"(`conductor task done " + c.HolderTaskRef + "`) or cancelled. Wait for the merge, " +
-			"build on their branch, or review it."
+			where + ". Build on their branch or review it rather than editing the old contents, " +
+			"and say which you are doing in the coordination channel."
 	}
-	return c.HolderOwner + " holds " + c.ResourceKey +
+	if c.Outcome.Blocks() {
+		return c.HolderOwner + " holds " + c.ResourceKey +
+			" for " + c.HolderTaskRef + " (" + string(c.HolderMode) +
+			"), and this project's policy refuses a second writer here. Wait for it (you will " +
+			"get a scope.released event when it frees), split your scope, or join their task."
+	}
+	return c.HolderOwner + " is working " + c.ResourceKey +
 		" for " + c.HolderTaskRef + " (" + string(c.HolderMode) +
-		"). Wait for it (you will get a scope.released event when it frees), split your scope, or join their task."
+		"). You are not blocked. Before you edit it, read the coordination channel for what " +
+		"they have already tried, and post what you are about to change — that is what stops " +
+		"the two of you writing the same patch twice."
 }
 
 // fingerprint returns the intent fingerprint and MinHash signature, computing them under the
@@ -549,6 +596,9 @@ type StartWorkResult struct {
 	Duplicates   []db.DuplicateCandidate `json:"duplicates,omitempty"`
 	Conflicts    []db.ScopeConflict      `json:"conflicts,omitempty"`
 	Advice       string                  `json:"advice,omitempty"`
+	// Channels are the coordination channels this task was enrolled in because its work
+	// overlaps someone else's. Read them before editing the contested files.
+	Channels []domain.CoordinationChannel `json:"channels,omitempty"`
 }
 
 // StartWork declares intent, checks for duplicates and conflicts, then creates or attaches to
@@ -594,9 +644,10 @@ func (s *Service) StartWork(ctx context.Context, c Caller, req StartWorkRequest)
 		return StartWorkResult{}, err
 	}
 
-	blocked := decision.Outcome.Blocks() ||
-		(decision.Outcome == domain.OutcomeSuggestJoin && !req.Force && req.AttachTo == "")
-	if blocked {
+	// Only an explicit project policy refuses now. suggest_join used to stop start-work
+	// unless the caller passed --force, which taught agents to pass --force by reflex and
+	// told the team nothing; it is advice, and advice does not need a gate.
+	if decision.Outcome.Blocks() {
 		s.announceIntent(ctx, c, project, decision)
 		return StartWorkResult{
 			Outcome:    decision.Outcome,
@@ -688,8 +739,23 @@ func (s *Service) StartWork(ctx context.Context, c Caller, req StartWorkRequest)
 		return StartWorkResult{}, err
 	}
 
+	// The work is claimed and authorized at this point. Opening the channels is the last
+	// step and cannot fail the claim: ensureCoordination logs and returns nothing if the
+	// store refuses, because losing a channel costs coordination while failing here would
+	// cost the work itself.
+	//
+	// The decision's conflicts are used rather than claim.Warnings because the decision saw
+	// the overlap at full fidelity, including the holder principal a channel needs.
+	channels := s.ensureCoordination(ctx, c, project, claim.Task.ID, decision)
+
+	outcome := domain.OutcomeAllow
+	if len(channels) > 0 {
+		// Say what actually happened. Reporting "allow" after enrolling the caller in a
+		// channel would hide the one fact they need to act on.
+		outcome = domain.OutcomeCoordinate
+	}
 	return StartWorkResult{
-		Outcome:      domain.OutcomeAllow,
+		Outcome:      outcome,
 		Task:         &view,
 		TaskID:       claim.Task.ID,
 		TaskRef:      claim.Task.Ref,
@@ -700,6 +766,7 @@ func (s *Service) StartWork(ctx context.Context, c Caller, req StartWorkRequest)
 		ExpiresAt:    &claim.Lease.ExpiresAt,
 		Conflicts:    claim.Warnings,
 		Advice:       decision.Advice,
+		Channels:     channels,
 	}, nil
 }
 
@@ -759,7 +826,7 @@ func (s *Service) ExpandScope(ctx context.Context, c Caller, fence domain.Fence,
 			// release tells this task's owner to resume.
 			if werr := s.noteWaiter(ctx, c, IntentRequest{
 				ProjectID: projectID, Scopes: requests, SessionID: c.SessionID,
-			}, fence.TaskID); werr != nil {
+			}, fence.TaskID, domain.OutcomeBlockConflict); werr != nil {
 				return ExpandScopeResult{}, werr
 			}
 			advice := "Scope expansion blocked."

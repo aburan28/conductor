@@ -89,8 +89,8 @@ func TestMCPCheckConflictsAgainstLiveServer(t *testing.T) {
 	if isErr {
 		t.Fatalf("check_conflicts errored: %s", text)
 	}
-	if !strings.Contains(text, "block_conflict") {
-		t.Errorf("agent was not told it is blocked:\n%s", text)
+	if !strings.Contains(text, "coordinate") {
+		t.Errorf("agent was not told the territory is contested:\n%s", text)
 	}
 	if !strings.Contains(text, "alice") {
 		t.Errorf("agent was not told who holds the resource:\n%s", text)

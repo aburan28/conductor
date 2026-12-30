@@ -84,8 +84,11 @@ func TestToolListIsSmallAndDocumented(t *testing.T) {
 	tools := toolDefinitions()
 
 	// DESIGN.md §4.9: too many tools waste context and make selection less reliable. The
-	// ceiling moved for coord_quota, vault secrets, and again for coord_quality_lint.
-	if len(tools) > 16 {
+	// ceiling moved for coord_quota, vault secrets, again for coord_quality_lint, and again
+	// for the two coordination-channel tools — reading and posting are separate because an
+	// agent picks a tool by name, and "read what the other effort found" and "tell them
+	// what you found" are the two moments, not one tool with a mode flag.
+	if len(tools) > 18 {
 		t.Errorf("%d tools exposed; the design calls for a minimal surface", len(tools))
 	}
 

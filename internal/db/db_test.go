@@ -340,8 +340,27 @@ func TestOverlappingWriteScopesConflict(t *testing.T) {
 	if conflicts[0].HolderOwner != "alice" || conflicts[0].HolderTaskRef != a.Ref {
 		t.Errorf("conflict does not identify the holder: %+v", conflicts[0])
 	}
-	if !conflicts[0].Outcome.Blocks() {
-		t.Errorf("outcome = %s, want a blocking outcome", conflicts[0].Outcome)
+	// Under the default policy an overlapping write is coordinated, not refused: detection
+	// is unchanged, and the holder is still named, which is the part that matters here.
+	if conflicts[0].Outcome != domain.OutcomeCoordinate {
+		t.Errorf("outcome = %s, want coordinate", conflicts[0].Outcome)
+	}
+	// A project that opts back in still gets a refusal out of the same overlap.
+	strict := resource.DefaultPolicy()
+	strict.WriteWrite = domain.OutcomeBlockConflict
+	strictConflicts, err := f.store.CheckScopes(f.ctx, CheckScopesParams{
+		ProjectID:   f.project.ID,
+		ExcludeTask: b.ID,
+		Viewer:      f.bob.ID,
+		Requests: []domain.ScopeRequest{
+			{Resource: "path:internal/router/policy.go", Mode: domain.ModeWriteExclusive}},
+		Policy: strict,
+	})
+	if err != nil {
+		t.Fatalf("CheckScopes (strict): %v", err)
+	}
+	if len(strictConflicts) != 1 || !strictConflicts[0].Outcome.Blocks() {
+		t.Errorf("strict policy outcome = %+v, want a blocking outcome", strictConflicts)
 	}
 
 	// A read of the same directory is allowed with a warning, not blocked.

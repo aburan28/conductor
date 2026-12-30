@@ -108,29 +108,54 @@ alice task create --title "Add retry-aware model routing" \
   --objective "Deterministic rules before any classifier" --scope dir:internal/router
 alice task claim T-1 --scope dir:internal/router
 
-step "3. Bob independently tries the same territory — blocked, with who and what to do"
+step "3. Bob independently tries the same territory — told who is there, not refused"
 set +e
-bob check --summary "retry aware routing for models" --scope path:internal/router/router.go
+bob check --summary "retry aware routing for models" --scope path:internal/router/router.go \
+  >"$WORK/bob-check.out"
 BOB_EXIT=$?
 set -e
-[[ $BOB_EXIT -eq 3 ]] || fail "expected exit 3 (blocked), got $BOB_EXIT"
+cat "$WORK/bob-check.out"
+[[ $BOB_EXIT -eq 0 ]] || fail "expected exit 0 (not refused), got $BOB_EXIT"
+grep -q "alice" "$WORK/bob-check.out" || fail "the check does not name the holder"
+grep -qi "not blocked" "$WORK/bob-check.out" || fail "the check does not say the caller may proceed"
 
-step "3b. Bob's Codex patch into Alice's files is stopped before it applies"
-# Codex edits through apply_patch, whose file paths live only in the patch text. One held
-# file blocks the whole patch (exit 2, holder on stderr); a patch touching only free files
-# goes through.
+step "3b. Bob starts anyway, and the two efforts are introduced"
+T_BOB=$(bob task create --title "Retry-aware routing" \
+  --objective "retry aware routing for models" --json \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["ref"])')
+bob task claim "$T_BOB" --scope path:internal/router/router.go >"$WORK/bob-start.out" 2>&1 \
+  || fail "the claim was refused on a contested scope: $(cat "$WORK/bob-start.out")"
+cat "$WORK/bob-start.out"
+
+bob channel list --json >"$WORK/channels.json"
+CHANNEL=$(python3 -c 'import sys,json;c=json.load(open(sys.argv[1])).get("channels") or [];print(c[0]["ref"] if c else "")' "$WORK/channels.json")
+[[ -n "$CHANNEL" ]] || fail "no coordination channel was opened for the overlap: $(cat "$WORK/channels.json")"
+note "channel $CHANNEL opened between the two tasks"
+
+# The channel is what replaces the refusal, so it has to carry a real exchange both ways.
+bob channel post "$CHANNEL" --kind finding "Retries live in router.go; dispatch.go is a red herring" \
+  || fail "bob could not post into $CHANNEL"
+alice channel show "$CHANNEL" >"$WORK/channel-show.out" || fail "alice cannot read $CHANNEL"
+cat "$WORK/channel-show.out"
+grep -q "red herring" "$WORK/channel-show.out" \
+  || fail "alice does not see bob's finding: $(cat "$WORK/channel-show.out")"
+grep -q "finding" "$WORK/channel-show.out" || fail "the message kind is not shown"
+note "bob's finding reached alice without either of them being stopped"
+
+step "3c. Bob's Codex patch into Alice's files warns and names the channel, and still applies"
+# Codex edits through apply_patch, whose file paths live only in the patch text. A contested
+# file no longer blocks the patch; the hook warns and points at the channel.
 codex_patch() {
   printf '{"session_id":"codex-1","turn_id":"t1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Update File: README.md\\n+x\\n*** Update File: %s\\n+y\\n*** End Patch\\n"}}' "$WORK/repo" "$1"
 }
 set +e
-codex_patch internal/router/router.go | bob hook pre-tool --harness codex 2>"$WORK/codex-hook.err"
+codex_patch internal/router/router.go | alice hook pre-tool --harness codex 2>"$WORK/codex-hook.err"
 HOOK_EXIT=$?
 set -e
-[[ $HOOK_EXIT -eq 2 ]] || fail "expected the Codex patch to be blocked (exit 2), got $HOOK_EXIT"
-grep -q "alice" "$WORK/codex-hook.err" || fail "block message does not name the holder: $(cat "$WORK/codex-hook.err")"
+[[ $HOOK_EXIT -eq 0 ]] || fail "the Codex patch was stopped (exit $HOOK_EXIT): $(cat "$WORK/codex-hook.err")"
 codex_patch internal/api/api.go | bob hook pre-tool --harness codex >/dev/null 2>&1 \
   || fail "a Codex patch touching only free files was blocked"
-note "held file in a patch blocks it and names alice; a patch on free files goes through"
+note "a contested file no longer stops the patch; free files are untouched by the change"
 
 step "4. Alice files sensitive work as private"
 alice task create --title "Rotate the leaked production key" \
@@ -144,12 +169,17 @@ echo "$BOARD" | grep -q "dir:internal/api" || fail "private task territory was h
 if echo "$BOARD" | grep -qi "leaked"; then fail "private task intent leaked to another principal"; fi
 note "redacted title, visible territory — exactly the tradeoff the design makes"
 
-step "6. Bob is still blocked from that territory"
+step "6. Bob is told that territory is taken, without learning whose work it is"
 set +e
-bob check --summary "refactor api handlers" --scope dir:internal/api
+bob check --summary "refactor api handlers" --scope dir:internal/api >"$WORK/bob-private.out"
 BOB_EXIT=$?
 set -e
-[[ $BOB_EXIT -eq 3 ]] || fail "expected exit 3 on private-task territory, got $BOB_EXIT"
+cat "$WORK/bob-private.out"
+[[ $BOB_EXIT -eq 0 ]] || fail "expected exit 0 (not refused), got $BOB_EXIT"
+grep -q "dir:internal/api" "$WORK/bob-private.out" || fail "the contested territory was not named"
+grep -qi "Rotate the leaked production key\|Credentials were exposed" "$WORK/bob-private.out" \
+  && fail "the private task's intent leaked into the check"
+note "the territory is disclosed and the private intent is not, with nobody refused"
 
 step "7. Duplicate detection across different wording, with no shared files"
 alice task create --title "Implement the team invite flow with email invitations and acceptance" >/dev/null

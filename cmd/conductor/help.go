@@ -211,6 +211,34 @@ Usage:
 Example:
   conductor conflicts --resolve C-12 --state ignored --note "docs only; no overlap"
 `},
+	{name: "channel", group: "Coordinate", subs: []string{"list", "show", "post", "settle", "close"},
+		summary: "talk to whoever else is working the same files",
+		topic: `conductor channel — coordination channels between overlapping efforts
+
+When two tasks reach for the same files, or two people start the same work, Conductor does
+not refuse either of them. It opens a channel naming both, and both carry on. The channel
+is where you put the thing the other side would otherwise spend a day rediscovering.
+
+Usage:
+  conductor channel list [--task T-42] [--all] [--json]
+  conductor channel show CH-3
+  conductor channel post CH-3 --kind finding "<what you learned>"
+  conductor channel settle CH-3 --note "<what you agreed>"
+
+Kinds:
+  finding    what you tried and what it showed — the one that saves the other side time
+  direction  what you are about to change, so they can steer clear
+  division   how you propose to split the territory
+  handoff    you are giving the work, and the files, to the other member
+  note       anything else
+
+Example:
+  conductor channel post CH-3 --kind finding "Retries live in router.go; dispatch.go is a red herring"
+
+Messages are clamped to a summary's length and are never derived from your prompts or your
+model's output. A channel carries intent and findings, like every other field Conductor
+publishes.
+`},
 	{name: "capabilities", group: "Coordinate", flags: true,
 		summary: "which models and effort levels are live right now",
 		topic: `conductor capabilities — which models and effort levels are live right now

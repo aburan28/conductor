@@ -8,6 +8,11 @@ import (
 
 // TestMatrixMatchesDesign walks the full 5x5 table from DESIGN.md §11.3. Cells the design
 // marks "by policy" are asserted against the default policy.
+//
+// Every cell that read "block" before now reads "coordinate": the overlap is detected
+// identically, and the consequence is a coordination channel rather than a refusal. A
+// project that needs a refusal sets the cell in .conductor/policies.yaml; see
+// TestEveryContestedCellIsPolicyConfigurable.
 func TestMatrixMatchesDesign(t *testing.T) {
 	read := domain.ModeReadShared
 	write := domain.ModeWriteExclusive
@@ -17,7 +22,7 @@ func TestMatrixMatchesDesign(t *testing.T) {
 
 	allow := domain.OutcomeAllow
 	warn := domain.OutcomeAllowWithWarning
-	block := domain.OutcomeBlockConflict
+	coord := domain.OutcomeCoordinate
 
 	cases := []struct {
 		existing, requested domain.ReservationMode
@@ -25,19 +30,19 @@ func TestMatrixMatchesDesign(t *testing.T) {
 	}{
 		// Existing: read
 		{read, read, allow}, {read, write, warn}, {read, review, allow},
-		{read, spec, warn}, {read, prot, block},
+		{read, spec, warn}, {read, prot, coord},
 		// Existing: write
-		{write, read, warn}, {write, write, block}, {write, review, allow},
-		{write, spec, warn}, {write, prot, block},
+		{write, read, warn}, {write, write, coord}, {write, review, allow},
+		{write, spec, warn}, {write, prot, coord},
 		// Existing: review
 		{review, read, allow}, {review, write, allow}, {review, review, allow},
-		{review, spec, allow}, {review, prot, block},
+		{review, spec, allow}, {review, prot, coord},
 		// Existing: speculative write
 		{spec, read, warn}, {spec, write, warn}, {spec, review, allow},
-		{spec, prot, block},
+		{spec, prot, coord},
 		// Existing: protected
-		{prot, read, block}, {prot, write, block}, {prot, review, block},
-		{prot, spec, block}, {prot, prot, block},
+		{prot, read, coord}, {prot, write, coord}, {prot, review, coord},
+		{prot, spec, coord}, {prot, prot, coord},
 	}
 
 	p := DefaultPolicy()
@@ -46,6 +51,22 @@ func TestMatrixMatchesDesign(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("Decide(existing=%s, requested=%s) = %s, want %s",
 				tc.existing, tc.requested, got, tc.want)
+		}
+	}
+}
+
+// No default cell refuses. This is the property the change is for, and it is asserted
+// directly rather than inferred from the table above, so that adding a mode cannot
+// reintroduce a compiled-in block without failing here.
+func TestNoDefaultCellBlocks(t *testing.T) {
+	p := DefaultPolicy()
+	for _, existing := range domain.AllReservationModes {
+		for _, requested := range domain.AllReservationModes {
+			got := Decide(Holder{Mode: existing}, Holder{Mode: requested}, p)
+			if got.Blocks() {
+				t.Errorf("Decide(existing=%s, requested=%s) = %s, which blocks; "+
+					"no default cell may refuse", existing, requested, got)
+			}
 		}
 	}
 }
@@ -74,32 +95,50 @@ func TestSpeculativeAlternatives(t *testing.T) {
 	}
 }
 
-// A project may loosen "block by policy" cells, but must never be able to loosen a
-// protected-vs-write collision, which is unconditional in the design.
-func TestProtectedWriteIsNotPolicyConfigurable(t *testing.T) {
+// Every contested cell is policy-configurable, in both directions.
+//
+// protected-vs-write used to be unconditional: no policy could loosen it. It is a knob now,
+// because the engine no longer refuses anything by default and a cell the matrix cannot
+// express is a cell an operator cannot audit. The safety it used to provide is still
+// available — it is opt-in rather than compiled in — and this test is what guarantees the
+// opt-in actually works.
+func TestEveryContestedCellIsPolicyConfigurable(t *testing.T) {
+	strict := Policy{
+		WriteWrite:          domain.OutcomeBlockConflict,
+		ReadWrite:           domain.OutcomeBlockConflict,
+		ProtectedVsNonWrite: domain.OutcomeBlockConflict,
+		SpeculativeVsWrite:  domain.OutcomeBlockConflict,
+		ProtectedVsWrite:    domain.OutcomeBlockConflict,
+	}
+	strictCases := []struct{ existing, requested domain.ReservationMode }{
+		{domain.ModeProtectedExclusive, domain.ModeWriteExclusive},
+		{domain.ModeProtectedExclusive, domain.ModeProtectedExclusive},
+		{domain.ModeProtectedExclusive, domain.ModeReadShared},
+		{domain.ModeWriteExclusive, domain.ModeWriteExclusive},
+		{domain.ModeWriteExclusive, domain.ModeReadShared},
+		{domain.ModeSpeculativeWrite, domain.ModeWriteExclusive},
+	}
+	for _, tc := range strictCases {
+		got := Decide(Holder{Mode: tc.existing}, Holder{Mode: tc.requested}, strict)
+		if got != domain.OutcomeBlockConflict {
+			t.Errorf("strict policy Decide(existing=%s, requested=%s) = %s, want block_conflict",
+				tc.existing, tc.requested, got)
+		}
+	}
+
 	loose := Policy{
 		WriteWrite:          domain.OutcomeAllow,
 		ReadWrite:           domain.OutcomeAllow,
 		ProtectedVsNonWrite: domain.OutcomeAllow,
 		SpeculativeVsWrite:  domain.OutcomeAllow,
+		ProtectedVsWrite:    domain.OutcomeAllow,
 	}
-	got := Decide(
-		Holder{Mode: domain.ModeProtectedExclusive},
-		Holder{Mode: domain.ModeWriteExclusive},
-		loose,
-	)
-	if got != domain.OutcomeBlockConflict {
-		t.Errorf("protected vs write under loose policy = %s, want block_conflict", got)
-	}
-
-	// The configurable cell does honour policy.
-	got = Decide(
-		Holder{Mode: domain.ModeProtectedExclusive},
-		Holder{Mode: domain.ModeReadShared},
-		loose,
-	)
-	if got != domain.OutcomeAllow {
-		t.Errorf("protected vs read under loose policy = %s, want allow", got)
+	for _, tc := range strictCases {
+		got := Decide(Holder{Mode: tc.existing}, Holder{Mode: tc.requested}, loose)
+		if got != domain.OutcomeAllow {
+			t.Errorf("loose policy Decide(existing=%s, requested=%s) = %s, want allow",
+				tc.existing, tc.requested, got)
+		}
 	}
 }
 
@@ -109,8 +148,35 @@ func TestZeroPolicyUsesDefaults(t *testing.T) {
 		Holder{Mode: domain.ModeWriteExclusive},
 		Policy{},
 	)
-	if got != domain.OutcomeBlockConflict {
-		t.Errorf("zero policy write/write = %s, want block_conflict", got)
+	if got != domain.OutcomeCoordinate {
+		t.Errorf("zero policy write/write = %s, want coordinate", got)
+	}
+}
+
+// Not refusing an overlap must not make it look smaller on the conflict radar, which ranks
+// by severity. A coordinate outcome carries exactly the severity block_conflict carried.
+func TestCoordinateKeepsBlockSeverity(t *testing.T) {
+	if got := SeverityFor(domain.OutcomeCoordinate,
+		domain.ModeWriteExclusive, domain.ModeWriteExclusive); got != domain.SeverityHigh {
+		t.Errorf("coordinate write/write severity = %s, want high", got)
+	}
+	if got := SeverityFor(domain.OutcomeCoordinate,
+		domain.ModeProtectedExclusive, domain.ModeWriteExclusive); got != domain.SeverityCritical {
+		t.Errorf("coordinate protected severity = %s, want critical", got)
+	}
+}
+
+// Coordinate is refined into join / split / wait exactly as a block was, so the advice
+// survived the change.
+func TestSuggestionRefinesCoordinate(t *testing.T) {
+	if got := Suggestion(domain.OutcomeCoordinate, 0.9, 0); got != domain.OutcomeSuggestJoin {
+		t.Errorf("mostly shared = %s, want suggest_join", got)
+	}
+	if got := Suggestion(domain.OutcomeCoordinate, 0.2, 0); got != domain.OutcomeSuggestSplit {
+		t.Errorf("partly shared = %s, want suggest_split", got)
+	}
+	if got := Suggestion(domain.OutcomeCoordinate, 0.9, 1); got != domain.OutcomeSuggestWait {
+		t.Errorf("dependency ordering = %s, want suggest_wait", got)
 	}
 }
 

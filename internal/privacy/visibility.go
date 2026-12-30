@@ -555,6 +555,12 @@ var EventPayloadAllowlist = map[string]bool{
 	"pending": true, "author": true, "link_source": true, "draft": true, "base": true,
 	// The second task of a conflict edge (conflict.detected).
 	"with_task_ref": true,
+	// Coordination channels (coordination.opened, coordination.posted,
+	// coordination.settled, coordination.closed). Identity and territory only: the channel
+	// id, its short ref, the contested resources, and the refs of the member tasks. A
+	// message body is deliberately absent — a channel may carry working notes precisely
+	// because those notes do not leave through a webhook.
+	"channel_id": true, "channel_ref": true, "topic": true, "task_refs": true,
 }
 
 // SanitizeEventPayload drops any key not on the allowlist. Returns the sanitized map and the

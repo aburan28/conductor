@@ -166,6 +166,8 @@ func runCommand(ctx context.Context, name string, args []string) error {
 		return cmdCheck(ctx, args)
 	case "conflicts":
 		return cmdConflicts(ctx, args)
+	case "channel":
+		return cmdChannel(ctx, args)
 	case "budget":
 		return cmdBudget(ctx, args)
 	case "notify":

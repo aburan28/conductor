@@ -487,6 +487,11 @@ function onEvent(e) {
     // Someone ran into someone else's work. The person it happened to already saw the refusal.
     case 'conflict.blocked': if (p.principal !== store.get().handle) toast(`${p.principal || 'Someone'} is blocked by ${p.task_ref || 'a private task'}`, { kind: 'warn', detail: (p.resources || []).join(', ') }); break;
     case 'conflict.suggest_join': if (p.principal !== store.get().handle) toast(`${p.principal || 'Someone'} is starting work like ${p.task_ref || 'a private task'}`, { kind: 'info', detail: 'Joining may beat duplicating it.' }); break;
+    // Two efforts met on the same ground and both carried on. Everyone involved wants this:
+    // the holder learns someone arrived, the arriver already saw it in their own terminal.
+    case 'conflict.coordinating': if (p.principal !== store.get().handle) toast(`${p.principal || 'Someone'} is working the same files as ${p.task_ref || 'a private task'}`, { kind: 'warn', detail: `${(p.resources || []).join(', ')} — both are proceeding; a channel is open.` }); break;
+    case 'coordination.opened': toast(`Coordination channel ${p.channel_ref || ''} opened`, { kind: 'warn', detail: `${(p.task_refs || []).join(' and ')}${p.topic ? ' over ' + p.topic : ''}. Nobody is blocked; share what you have tried.` }); break;
+    case 'coordination.posted': if (p.principal !== store.get().handle) toast(`${p.principal || 'Someone'} posted in ${p.channel_ref || 'a channel'}`, { kind: 'info', detail: p.topic || '' }); break;
     case 'conflict.detected': toast(`Conflict: ${p.task_ref || 'a task'}${p.with_task_ref ? ' and ' + p.with_task_ref : ''}`, { kind: p.severity === 'high' || p.severity === 'critical' ? 'danger' : 'warn', detail: [p.kind, p.severity, (p.resources || p.changed_paths || []).join(', ')].filter(Boolean).join(' · ') }); break;
     case 'github.pr_merged': toast(`${p.task_ref || 'A task'} merged — done, its files are free`, { kind: 'info' }); break;
   }

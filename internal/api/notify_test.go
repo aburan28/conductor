@@ -208,10 +208,12 @@ func TestNotificationsNeverCarryAPrivateTask(t *testing.T) {
 			"blocker": "ZQXBLOCKER waiting", "changed_paths": []string{"internal/billing/ZQXPATH.go"}})); code != http.StatusAccepted {
 		t.Fatalf("progress = %d\n%s", code, body)
 	}
-	// Bob is refused the same territory, so the release below tells him it is free.
+	// Bob contests the same territory. He is not refused it — the check answers
+	// "coordinate" — but he is recorded as having wanted it, so the release below still
+	// tells him it is free.
 	if code, body := h.do(h.bobTok, http.MethodPost, h.projectPath("/intents/check"), map[string]any{
 		"summary": "touch billing", "scopes": []map[string]any{{"resource": "dir:internal/billing/x", "mode": "write_exclusive"}},
-	}); code != http.StatusOK || !strings.Contains(string(body), "block_conflict") {
+	}); code != http.StatusOK || !strings.Contains(string(body), "coordinate") {
 		t.Fatalf("bob's check = %d\n%s", code, body)
 	}
 	if code, body := h.do(h.aliceTok, http.MethodPost, "/v1/tasks/"+started.TaskID+"/release",
@@ -295,18 +297,20 @@ func TestConflictEventsAreAnnouncedOnceAndPrivately(t *testing.T) {
 		"scopes": []map[string]any{{"resource": "dir:internal/billing/x", "mode": "write_exclusive"}}}
 	for i := 0; i < 5; i++ {
 		if code, body := h.do(h.bobTok, http.MethodPost, h.projectPath("/intents/check"), check); code != http.StatusOK ||
-			!strings.Contains(string(body), "block_conflict") {
+			!strings.Contains(string(body), "coordinate") {
 			t.Fatalf("check = %d\n%s", code, body)
 		}
 	}
-	// Start-work refused for the same reason is the same announcement.
-	if code, body := h.do(h.bobTok, http.MethodPost, h.projectPath("/work/start"), check); code == http.StatusOK && !strings.Contains(string(body), "block_conflict") {
+	// The holder checking its own territory is not "someone else arrived". This runs before
+	// bob starts, so alice meets only her own task here.
+	h.do(h.aliceTok, http.MethodPost, h.projectPath("/intents/check"), check)
+	// Starting work on the territory bob just checked is the same overlap inside the same
+	// window, so it does not announce a second time.
+	if code, body := h.do(h.bobTok, http.MethodPost, h.projectPath("/work/start"), check); code != http.StatusOK {
 		t.Fatalf("start = %d\n%s", code, body)
 	}
-	// The holder checking its own territory is not "blocked by someone else".
-	h.do(h.aliceTok, http.MethodPost, h.projectPath("/intents/check"), check)
-	if got := h.countEvents(t, "conflict.blocked"); got != 1 {
-		t.Fatalf("%d conflict.blocked events after repeated checks, want 1", got)
+	if got := h.countEvents(t, "conflict.coordinating"); got != 1 {
+		t.Fatalf("%d conflict.coordinating events after repeated checks, want 1", got)
 	}
 
 	// Similar work: a team-visible task, and someone starting what reads as the same thing.
@@ -328,11 +332,11 @@ func TestConflictEventsAreAnnouncedOnceAndPrivately(t *testing.T) {
 		t.Errorf("%d conflict.suggest_join events after three checks, want 1", got)
 	}
 
-	// What a teammate's event feed shows of the block: who was blocked and the territory,
+	// What a teammate's event feed shows of the overlap: who arrived and the territory,
 	// nothing of the private task's intent.
 	_, obsTok := h.member("olive", domain.RoleObserver)
 	_, feed := h.do(obsTok, http.MethodGet, h.projectPath("/events"), nil)
-	if !strings.Contains(string(feed), "conflict.blocked") {
+	if !strings.Contains(string(feed), "conflict.coordinating") {
 		t.Fatalf("the feed lacks the announcement:\n%s", feed)
 	}
 	for _, marker := range []string{"ZQXTITLE", "ZQXINTENT", "touch billing"} {
@@ -350,23 +354,30 @@ func TestConflictEventsAreAnnouncedOnceAndPrivately(t *testing.T) {
 			break
 		}
 	}
-	var blocked, join string
+	var coordinating, join, opened string
 	for _, body := range hook.all() {
 		switch {
-		case strings.Contains(body, `"type":"conflict.blocked"`):
-			blocked = body
+		case strings.Contains(body, `"type":"conflict.coordinating"`):
+			coordinating = body
 		case strings.Contains(body, `"type":"conflict.suggest_join"`):
 			join = body
+		case strings.Contains(body, `"type":"coordination.opened"`):
+			opened = body
 		}
 	}
-	if !strings.Contains(blocked, "@bob was blocked by a private task") {
-		t.Errorf("blocked notification:\n%s", blocked)
+	if !strings.Contains(coordinating, "@bob is working the same territory as a private task") {
+		t.Errorf("coordinating notification:\n%s", coordinating)
 	}
 	var task domain.Task
 	h.jsonDo(h.aliceTok, http.MethodGet, "/v1/tasks/"+started.TaskID, nil, &task)
 	for _, leak := range []string{"ZQXTITLE", "ZQXINTENT", "internal/billing", task.Ref, "touch billing"} {
-		if strings.Contains(blocked, leak) {
-			t.Errorf("blocked notification carries %q:\n%s", leak, blocked)
+		if strings.Contains(coordinating, leak) {
+			t.Errorf("coordinating notification carries %q:\n%s", leak, coordinating)
+		}
+		// A channel opened over a private task's territory is the newest path out of the
+		// system, and it must leak no more than the refusal it replaced.
+		if opened != "" && strings.Contains(opened, leak) {
+			t.Errorf("coordination.opened notification carries %q:\n%s", leak, opened)
 		}
 	}
 	if !strings.Contains(join, "@bob is starting work that looks like T-") || strings.Contains(join, "retry aware") {

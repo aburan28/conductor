@@ -286,6 +286,8 @@ Flags:
 		return nil
 	case domain.OutcomeAllowWithWarning:
 		fmt.Printf("Proceed with care: %s\n", decision.Reason)
+	case domain.OutcomeCoordinate:
+		fmt.Printf("Go ahead — and you are not alone here: %s\n", decision.Reason)
 	default:
 		fmt.Printf("%s: %s\n", decision.Outcome, decision.Reason)
 	}
@@ -305,6 +307,13 @@ Flags:
 	}
 	for _, c := range decision.Conflicts {
 		fmt.Printf("\n  %-9s %s\n", c.Outcome, describeHolding(c))
+	}
+	for _, ch := range decision.Channels {
+		fmt.Printf("\n  channel   %s  %s\n", ch.Ref, ch.Topic)
+		fmt.Printf("            conductor channel show %s\n", ch.Ref)
+	}
+	if len(decision.Channels) == 0 && decision.Outcome == domain.OutcomeCoordinate {
+		fmt.Printf("\n  A coordination channel opens when you start work (conductor channel list).\n")
 	}
 
 	if decision.Outcome.Blocks() {

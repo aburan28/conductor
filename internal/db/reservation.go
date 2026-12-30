@@ -18,15 +18,19 @@ import (
 // private, the API layer suppresses its title before this reaches the caller; the resource
 // and owner are always disclosed because that is what prevents the collision.
 type ScopeConflict struct {
-	Requested     string                 `json:"requested"`
-	ResourceKey   string                 `json:"resource"`
-	Outcome       domain.Outcome         `json:"outcome"`
-	Severity      domain.Severity        `json:"severity"`
-	Kind          domain.ConflictKind    `json:"kind"`
-	HolderTaskID  domain.ID              `json:"holder_task_id"`
-	HolderTaskRef string                 `json:"holder_task_ref"`
-	HolderTitle   string                 `json:"holder_task_title,omitempty"`
-	HolderOwner   string                 `json:"holder_owner"`
+	Requested     string              `json:"requested"`
+	ResourceKey   string              `json:"resource"`
+	Outcome       domain.Outcome      `json:"outcome"`
+	Severity      domain.Severity     `json:"severity"`
+	Kind          domain.ConflictKind `json:"kind"`
+	HolderTaskID  domain.ID           `json:"holder_task_id"`
+	HolderTaskRef string              `json:"holder_task_ref"`
+	HolderTitle   string              `json:"holder_task_title,omitempty"`
+	HolderOwner   string              `json:"holder_owner"`
+	// HolderOwnerID is the holding principal, needed to enrol the holder as a member of a
+	// coordination channel. It stays out of the JSON for the same reason the duplicate
+	// list keeps OwnerID out: the handle is what a caller acts on.
+	HolderOwnerID domain.ID              `json:"-"`
 	HolderMode    domain.ReservationMode `json:"holder_mode"`
 	HeldSince     time.Time              `json:"held_since"`
 	// HolderStatus is the holding task's status. A holder in verifying, review_required, or
@@ -165,6 +169,7 @@ func evaluateScopes(
 				HolderTaskRef:     h.taskRef,
 				HolderTitle:       h.taskTitle,
 				HolderOwner:       h.owner,
+				HolderOwnerID:     h.res.PrincipalID,
 				HolderMode:        h.res.Mode,
 				HeldSince:         h.res.CreatedAt,
 				HolderStatus:      h.taskStatus,
@@ -482,11 +487,17 @@ func notifyWaitersForTaskTx(ctx context.Context, tx pgx.Tx, taskID domain.ID, fr
 		  JOIN principals p ON p.id = i.principal_id
 		  LEFT JOIN tasks t ON t.id = i.task_id
 		 WHERE i.project_id = $1::uuid
-		   AND i.outcome = $2
+		   AND i.outcome = ANY($2::text[])
 		   AND i.expires_at > now()
 		   AND i.created_at > now() - $4::interval
 		   AND (i.task_id IS NULL OR i.task_id <> $3::uuid)
-		 ORDER BY i.created_at`, projectID, string(domain.OutcomeBlockConflict), taskID, waiterWindow)
+		 ORDER BY i.created_at`,
+		projectID,
+		// Someone who contested this territory wants to hear that it is free whether they
+		// were refused it or merely told they were sharing it. Dropping the coordinate case
+		// would have quietly retired scope.released for every project on the defaults.
+		[]string{string(domain.OutcomeBlockConflict), string(domain.OutcomeCoordinate)},
+		taskID, waiterWindow)
 	if err != nil {
 		return err
 	}

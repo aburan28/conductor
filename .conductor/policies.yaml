@@ -49,9 +49,19 @@ conflict:
   # sides. TestSimilarityIsStableAcrossKeys fails if that stops being true.
   duplicate_similar_threshold: 0.50
   duplicate_similar_action: allow_with_warning
-  write_write: block_conflict
+  # Conductor does not refuse overlapping work by default. Each cell below may be set to
+  # block_conflict to restore a refusal; that is a real choice, not a formality, because a
+  # refused agent does not stop — it works around the refusal somewhere Conductor cannot
+  # see. Prefer `coordinate`, which lets both sides proceed and opens a channel between
+  # them, unless concurrent work on the resource is destructive rather than merely wasteful.
+  write_write: coordinate
   read_write: allow_with_warning
-  protected_any: block_conflict
+  # protected_any covers a protected_exclusive reservation meeting a read or a review;
+  # protected_vs_write covers it meeting another writer. Migration lanes, generated schemas
+  # and release metadata are the usual reason to set the second of these to block_conflict.
+  protected_any: coordinate
+  protected_vs_write: coordinate
+  speculative_vs_write: allow_with_warning
   enforcement_level: cooperative              # advisory | cooperative | strict_harness
 
 budget:

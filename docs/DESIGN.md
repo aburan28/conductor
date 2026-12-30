@@ -800,15 +800,32 @@ MVP enforcement should support `path`, `dir`, `lockfile`, and `migration`. Add s
 | `speculative_write` | Alternative implementation; isolated and not mergeable by default |
 | `protected_exclusive` | Hard lock for migrations, generated schemas, release metadata, or similar resources |
 
-### 11.3 Initial conflict matrix
+### 11.3 Conflict matrix
+
+Every cell is policy, set in `.conductor/policies.yaml`; the values below are the defaults.
+No default cell refuses. "Coordinate" means the overlap is detected exactly as a block was —
+same severity, same holder, same advice — and both efforts proceed with a coordination
+channel opened between them (§11.6).
 
 | Existing \ Requested | Read | Write | Review | Speculative write | Protected |
 |---|---:|---:|---:|---:|---:|
-| Read | Allow | Allow/warn | Allow | Allow/warn | Block by policy |
-| Write | Allow/warn | Block | Allow | Warn or block | Block |
-| Review | Allow | Allow | Allow | Allow | Block by policy |
-| Speculative write | Allow/warn | Warn or block | Allow | Allow with explicit alternative group | Block |
-| Protected | Block by policy | Block | Block by policy | Block | Block |
+| Read | Allow | Allow/warn | Allow | Allow/warn | Coordinate |
+| Write | Allow/warn | Coordinate | Allow | Allow/warn | Coordinate |
+| Review | Allow | Allow | Allow | Allow | Coordinate |
+| Speculative write | Allow/warn | Allow/warn | Allow | Allow with explicit alternative group | Coordinate |
+| Protected | Coordinate | Coordinate | Coordinate | Coordinate | Coordinate |
+
+The knobs are `conflict.write_write`, `conflict.read_write`, `conflict.protected_any`
+(protected meeting a read or a review), `conflict.protected_vs_write` (protected meeting
+another writer) and `conflict.speculative_vs_write`. Setting one to `block_conflict`
+restores a refusal for that cell.
+
+Earlier versions compiled the protected-vs-write cell in as an unconditional block. It is a
+knob now, for two reasons: an engine that refuses nothing by default should have no verdict
+an operator cannot see and change, and a cell that cannot be expressed in the policy file is
+a cell nobody can audit. The safety it provided is still available — a migration lane is the
+textbook case for setting `protected_vs_write: block_conflict` — but it is a choice the
+project makes rather than one the binary makes for it.
 
 ### 11.4 Path normalization
 
@@ -844,6 +861,44 @@ Worktree isolation does not prevent logical conflicts. Maintain an active graph 
 - lockfile or generated-file overlap.
 
 Use the graph to order merges, request rebases, or force an integration review.
+
+### 11.7 Coordination channels
+
+When the matrix returns `coordinate`, or the duplicate detector finds similar intent,
+Conductor opens a **coordination channel**: a durable thread joining the overlapping tasks,
+in which each side records what it has tried, what it ruled out, and where it is heading.
+
+The reasoning behind replacing refusal with this is worth stating plainly, because the
+refusal looked like the safer design.
+
+A refusal does not stop the second effort. It stops the second effort *from telling
+Conductor about itself*. The agent edits the file anyway, or rewords its summary until the
+duplicate check passes, or goes and does the work on a branch nobody has declared — and the
+system that was meant to prevent a collision has instead made itself blind to one. Worse, it
+spends the single most valuable moment in the whole system, the instant at which two efforts
+are both identified and both still cheap to redirect, on emitting a "no".
+
+A channel spends that moment on an introduction. The cost of the overlap is then paid once —
+one of them learns what the other already knows — instead of twice.
+
+What a channel is not:
+
+- It is not a chat log. Messages are posted deliberately, typed by kind (`finding`,
+  `direction`, `division`, `handoff`, `note`), and clamped to `privacy.MaxSummaryLength`.
+- It is not a hole in §12. Nothing in a channel is derived from a prompt, a transcript, or
+  model output. A channel takes the **narrowest** visibility of its member tasks, so pairing
+  a private task with a team-visible one does not expose the private one's title; the
+  `coordination.*` events carry the channel ref, the contested resources and the member task
+  refs, and never a message body.
+- It is not something anyone has to administer. The overlap key — derived from the project,
+  the sorted member task ids and the sorted contested resources — makes opening idempotent,
+  so an agent polling `conductor check` lands on one channel rather than one per poll; a
+  third task arriving at the same territory joins it; and a channel closes itself once fewer
+  than two of its members are still in flight.
+
+Surfaces: `conductor channel {list,show,post,settle,close}`, the `coord_read_channel` and
+`coord_post_channel` MCP tools, and `/v1/projects/{project}/coordination`. Auto-opening is
+governed by `coordination.autoOpenChannels` (`off`, `overlap`, `all`).
 
 ---
 
